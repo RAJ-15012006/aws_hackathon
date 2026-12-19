@@ -121,6 +121,79 @@ def _init_state() -> None:
         st.session_state.live_sts_result = None
     if "auth_user" not in st.session_state:
         st.session_state.auth_user = guest_session()
+    if "auth_completed" not in st.session_state:
+        st.session_state.auth_completed = False
+
+
+def _render_starting_auth_screen() -> None:
+    """Render a clean starting Sign-In / Create Account / Guest entry screen."""
+    st.markdown(
+        """
+        <div class="fg-banner" style="max-width: 780px; margin: 18px auto 20px auto; text-align: center;">
+            <h1>🚆 FogGuard AI</h1>
+            <p style="margin-top:8px; font-size:1.05rem; opacity:0.92;">
+                Winter Travel Intelligence & Railway Connection Safety Platform
+            </p>
+            <p style="margin-top:6px; font-size:0.9rem; opacity:0.82;">
+                <strong>Made by Raj</strong> · Built for Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    _, center_col, _ = st.columns([1, 2.2, 1])
+    with center_col:
+        st.markdown(
+            """
+            <div class="fg-card">
+                <div class="fg-card-title">Welcome Traveller</div>
+                <div class="fg-card-sub" style="margin-top:0;">
+                    Sign in to access your saved winter journeys, or continue instantly in Guest Demo mode.
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        tab_in, tab_reg = st.tabs(["Sign In", "Create Account"])
+        with tab_in:
+            with st.form("start_signin_form"):
+                si_email = st.text_input("Email Address", placeholder="passenger@example.com")
+                si_pwd = st.text_input("Password", type="password", placeholder="Enter your password")
+                si_submit = st.form_submit_button("Sign In to FogGuard AI", type="primary", width="stretch")
+            if si_submit:
+                try:
+                    st.session_state.auth_user = authenticate_user(si_email, si_pwd)
+                    st.session_state.auth_completed = True
+                    st.rerun()
+                except AuthError as exc:
+                    st.error(str(exc))
+
+        with tab_reg:
+            with st.form("start_register_form"):
+                reg_name = st.text_input("Full Name", placeholder="Raj Kumar")
+                reg_email = st.text_input("Email Address", placeholder="raj@example.com")
+                reg_pwd = st.text_input("Password (6+ characters)", type="password")
+                reg_submit = st.form_submit_button("Create Account & Continue", type="primary", width="stretch")
+            if reg_submit:
+                try:
+                    st.session_state.auth_user = register_user(reg_name, reg_email, reg_pwd)
+                    st.session_state.auth_completed = True
+                    st.rerun()
+                except AuthError as exc:
+                    st.error(str(exc))
+
+        st.divider()
+        if st.button("Continue as Guest / Demo Traveller", key="guest_continue_btn", width="stretch"):
+            st.session_state.auth_user = guest_session()
+            st.session_state.auth_completed = True
+            st.rerun()
+
+        st.caption(
+            "Passwords are stored locally with salted PBKDF2-HMAC-SHA256 hashing. "
+            "No external personal data is exposed."
+        )
 
 
 def _recalculate_active_journey(*, run_agents: bool = True, trigger_alerts: bool = True) -> None:
@@ -180,6 +253,11 @@ def _ensure_agent_report() -> MultiAgentAnalysisReport:
 
 _init_state()
 apply_theme(st.session_state.dark_mode)
+
+if not st.session_state.auth_completed:
+    _render_starting_auth_screen()
+    st.stop()
+
 aws_status = get_aws_status(verify_live_sts=False)
 
 # --- SIDEBAR NAVIGATION ---
@@ -192,36 +270,13 @@ with st.sidebar:
         st.success(f"Signed in: **{auth_user['name']}**")
         if st.button("Sign Out", width="stretch"):
             st.session_state.auth_user = guest_session()
+            st.session_state.auth_completed = False
             st.rerun()
     else:
         st.info("Mode: **Guest Demo Traveller**")
-        with st.expander("Sign In / Create Account"):
-            auth_tab_in, auth_tab_reg = st.tabs(["Sign In", "Register"])
-            with auth_tab_in:
-                with st.form("sidebar_signin_form"):
-                    si_email = st.text_input("Email", key="si_email")
-                    si_pwd = st.text_input("Password", type="password", key="si_pwd")
-                    si_submit = st.form_submit_button("Sign In", width="stretch")
-                if si_submit:
-                    try:
-                        st.session_state.auth_user = authenticate_user(si_email, si_pwd)
-                        st.success("Signed in!")
-                        st.rerun()
-                    except AuthError as exc:
-                        st.error(str(exc))
-            with auth_tab_reg:
-                with st.form("sidebar_register_form"):
-                    reg_name = st.text_input("Full Name", key="reg_name")
-                    reg_email = st.text_input("Email", key="reg_email")
-                    reg_pwd = st.text_input("Password (6+ chars)", type="password", key="reg_pwd")
-                    reg_submit = st.form_submit_button("Create Account", width="stretch")
-                if reg_submit:
-                    try:
-                        st.session_state.auth_user = register_user(reg_name, reg_email, reg_pwd)
-                        st.success("Account created & signed in!")
-                        st.rerun()
-                    except AuthError as exc:
-                        st.error(str(exc))
+        if st.button("Sign In / Switch Account", width="stretch"):
+            st.session_state.auth_completed = False
+            st.rerun()
 
     st.divider()
 
