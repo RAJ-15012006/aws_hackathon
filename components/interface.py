@@ -24,30 +24,38 @@ RISK_COLORS = {
 
 
 def apply_theme(dark_mode: bool = True) -> None:
-    """Inject accessible dark navy/blue or crisp light theme CSS."""
+    """Inject cohesive, accessible Dark Navy/Blue or crisp Light theme CSS."""
     if dark_mode:
-        bg_app = "#071120"
-        bg_sidebar = "#0b172a"
-        bg_card = "#0f2038"
-        border_card = "#1e3a5f"
+        bg_app = "#060f1e"
+        bg_sidebar = "#0a1629"
+        bg_card = "linear-gradient(145deg, #0e1e36 0%, #0b182c 100%)"
+        bg_card_solid = "#0e1e36"
+        border_card = "#1d3b63"
+        border_hover = "#38bdf8"
         text_primary = "#f1f5f9"
         text_muted = "#94a3b8"
         accent = "#38bdf8"
-        input_bg = "#0b172a"
+        input_bg = "#0b182c"
+        btn_sec_bg = "#10233f"
+        btn_sec_hover = "#173258"
     else:
-        bg_app = "#f4f7fb"
-        bg_sidebar = "#e8eff8"
-        bg_card = "#ffffff"
+        bg_app = "#f3f7fc"
+        bg_sidebar = "#e6eef9"
+        bg_card = "linear-gradient(145deg, #ffffff 0%, #f8fbff 100%)"
+        bg_card_solid = "#ffffff"
         border_card = "#cbd5e1"
+        border_hover = "#0284c7"
         text_primary = "#0f172a"
         text_muted = "#475569"
         accent = "#0284c7"
         input_bg = "#ffffff"
+        btn_sec_bg = "#ffffff"
+        btn_sec_hover = "#e2ecf8"
 
     st.markdown(
         f"""
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
         html, body, [class*="css"] {{
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
         }}
@@ -62,13 +70,48 @@ def apply_theme(dark_mode: bool = True) -> None:
         section[data-testid="stSidebar"] * {{
             color: {text_primary};
         }}
+        /* Cohesive Sky-Blue Primary & Sleek Secondary Buttons */
+        .stButton > button[kind="primary"],
+        .stFormSubmitButton > button[kind="primary"] {{
+            background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%) !important;
+            border: 1px solid #38bdf8 !important;
+            color: #ffffff !important;
+            font-weight: 600 !important;
+            border-radius: 10px !important;
+            transition: all 0.2s ease !important;
+            box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28) !important;
+        }}
+        .stButton > button[kind="primary"]:hover,
+        .stFormSubmitButton > button[kind="primary"]:hover {{
+            transform: translateY(-1px);
+            box-shadow: 0 6px 20px rgba(56, 189, 248, 0.38) !important;
+        }}
+        .stButton > button[kind="secondary"],
+        .stFormSubmitButton > button[kind="secondary"] {{
+            background-color: {btn_sec_bg} !important;
+            border: 1px solid {border_card} !important;
+            color: {text_primary} !important;
+            font-weight: 500 !important;
+            border-radius: 10px !important;
+            transition: all 0.2s ease !important;
+        }}
+        .stButton > button[kind="secondary"]:hover,
+        .stFormSubmitButton > button[kind="secondary"]:hover {{
+            background-color: {btn_sec_hover} !important;
+            border-color: {border_hover} !important;
+        }}
+        /* Cards */
         .fg-card {{
-            background-color: {bg_card};
+            background: {bg_card};
             border: 1px solid {border_card};
             border-radius: 14px;
             padding: 15px 16px;
             margin-bottom: 14px;
-            box-shadow: 0 4px 14px rgba(2, 12, 27, 0.08);
+            box-shadow: 0 4px 16px rgba(2, 12, 27, 0.12);
+            transition: border-color 0.2s ease, transform 0.2s ease;
+        }}
+        .fg-card:hover {{
+            border-color: {border_hover};
         }}
         .fg-card-title {{
             font-size: 0.74rem;
@@ -85,17 +128,18 @@ def apply_theme(dark_mode: bool = True) -> None:
             line-height: 1.25;
         }}
         .fg-card-sub {{
-            font-size: 0.86rem;
+            font-size: 0.85rem;
             color: {text_muted};
             margin-top: 6px;
         }}
         .fg-banner {{
-            background: linear-gradient(135deg, #0b1f3a 0%, #10325a 100%);
+            background: linear-gradient(125deg, #091b34 0%, #0f2f57 55%, #123e73 100%);
             border: 1px solid #2563eb;
             border-radius: 16px;
-            padding: 22px 24px;
+            padding: 20px 24px;
             color: #f8fafc;
-            margin-bottom: 18px;
+            margin-bottom: 16px;
+            box-shadow: 0 8px 26px rgba(15, 47, 87, 0.32);
         }}
         .fg-banner h1, .fg-banner p {{
             color: #f8fafc !important;
@@ -103,17 +147,65 @@ def apply_theme(dark_mode: bool = True) -> None:
         }}
         .fg-pill {{
             display: inline-block;
-            padding: 4px 10px;
+            padding: 4px 11px;
             border-radius: 999px;
-            font-size: 0.78rem;
+            font-size: 0.76rem;
             font-weight: 600;
             border: 1px solid {accent};
             color: {accent};
-            background: rgba(56, 189, 248, 0.12);
+            background: rgba(56, 189, 248, 0.11);
             margin-right: 6px;
+            margin-bottom: 6px;
+        }}
+        .fg-step-box {{
+            background: {bg_card};
+            border: 1px solid {border_card};
+            border-top: 3px solid {accent};
+            border-radius: 12px;
+            padding: 12px 14px;
+            margin-bottom: 12px;
+        }}
+        .fg-step-num {{
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: {accent};
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }}
+        .fg-step-title {{
+            font-size: 0.96rem;
+            font-weight: 700;
+            color: {text_primary};
+            margin: 3px 0;
+        }}
+        .fg-step-desc {{
+            font-size: 0.82rem;
+            color: {text_muted};
+        }}
+        .fg-route-track {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: rgba(56, 189, 248, 0.08);
+            border: 1px solid {border_card};
+            border-radius: 12px;
+            padding: 12px 14px;
+            margin: 10px 0 14px 0;
+        }}
+        .fg-route-node {{
+            font-weight: 700;
+            font-size: 0.88rem;
+            color: {text_primary};
+        }}
+        .fg-route-line {{
+            flex: 1;
+            height: 2px;
+            background: linear-gradient(90deg, #38bdf8, #818cf8);
+            margin: 0 6px;
         }}
         [data-testid="stMetric"] {{
-            background-color: {bg_card};
+            background-color: {bg_card_solid};
             border: 1px solid {border_card};
             border-radius: 12px;
             padding: 12px 14px;
@@ -143,24 +235,24 @@ def render_risk_badge(risk_category: str, risk_score: int, dark_mode: bool = Tru
         <div style="
             background: {palette['bg']};
             border: 1.5px solid {palette['border']};
-            border-radius: 12px;
+            border-radius: 14px;
             padding: 14px 18px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 12px;
+            margin-bottom: 14px;
         ">
             <div>
-                <div style="font-size:0.78rem; letter-spacing:0.06em; font-weight:600; color:{text_col};">
+                <div style="font-size:0.76rem; letter-spacing:0.06em; font-weight:700; color:{text_col};">
                     CONNECTION RISK STATUS
                 </div>
-                <div style="font-size:1.45rem; font-weight:700; color:{text_col}; margin-top:2px;">
+                <div style="font-size:1.5rem; font-weight:800; color:{text_col}; margin-top:2px;">
                     {risk_category}
                 </div>
             </div>
             <div style="text-align:right;">
-                <div style="font-size:0.78rem; color:{text_col}; font-weight:600;">RISK SCORE</div>
-                <div style="font-size:1.65rem; font-weight:800; color:{text_col};">{risk_score}/100</div>
+                <div style="font-size:0.76rem; color:{text_col}; font-weight:700;">RISK SCORE</div>
+                <div style="font-size:1.7rem; font-weight:800; color:{text_col};">{risk_score}/100</div>
             </div>
         </div>
         """,
@@ -181,3 +273,41 @@ def render_info_card(title: str, value: str, subtitle: str = "") -> None:
         """,
         unsafe_allow_html=True,
     )
+
+
+def render_how_it_works_strip() -> None:
+    """Render a clean 3-step onboarding strip for first-time visitors."""
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown(
+            """
+            <div class="fg-step-box">
+                <div class="fg-step-num">Step 1 · Plan</div>
+                <div class="fg-step-title">Enter Your 2 Trains</div>
+                <div class="fg-step-desc">Pick a winter corridor preset or input your arrival, departure & transfer time.</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c2:
+        st.markdown(
+            """
+            <div class="fg-step-box">
+                <div class="fg-step-num">Step 2 · Simulate</div>
+                <div class="fg-step-title">Test Fog & Delays</div>
+                <div class="fg-step-desc">Check live/simulated hub visibility and see if 15–60 min delays break your transfer.</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c3:
+        st.markdown(
+            """
+            <div class="fg-step-box">
+                <div class="fg-step-num">Step 3 · Decide</div>
+                <div class="fg-step-title">5 AWS Strands Agents</div>
+                <div class="fg-step-desc">Get grounded transfer margins, risk alerts, and ask the AI Travel Assistant anything.</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )

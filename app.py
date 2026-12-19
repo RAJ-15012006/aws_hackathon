@@ -22,7 +22,11 @@ from components.dashboard import (
     render_data_and_aws_badges,
     render_journey_summary_strip,
 )
-from components.interface import PAGES, apply_theme
+from components.interface import (
+    PAGES,
+    apply_theme,
+    render_how_it_works_strip,
+)
 from config import CONFIG, THRESHOLDS
 from core.journey_planner import (
     JourneyConnectionInput,
@@ -121,21 +125,18 @@ def _init_state() -> None:
         st.session_state.live_sts_result = None
     if "auth_user" not in st.session_state:
         st.session_state.auth_user = guest_session()
-    if "auth_completed" not in st.session_state:
-        st.session_state.auth_completed = False
+    if "show_auth_panel" not in st.session_state:
+        st.session_state.show_auth_panel = False
 
 
-def _render_starting_auth_screen() -> None:
-    """Render a clean starting Sign-In / Create Account / Guest entry screen."""
+def _render_auth_modal_page() -> None:
+    """Render an optional Sign-In / Create Account view when requested from the sidebar."""
     st.markdown(
         """
-        <div class="fg-banner" style="max-width: 780px; margin: 18px auto 20px auto; text-align: center;">
-            <h1>🚆 FogGuard AI</h1>
-            <p style="margin-top:8px; font-size:1.05rem; opacity:0.92;">
-                Winter Travel Intelligence & Railway Connection Safety Platform
-            </p>
-            <p style="margin-top:6px; font-size:0.9rem; opacity:0.82;">
-                <strong>Made by Raj</strong> · Built for Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)
+        <div class="fg-banner" style="max-width: 760px; margin: 12px auto 18px auto; text-align: center;">
+            <h1>🚆 FogGuard AI · Passenger Account</h1>
+            <p style="margin-top:6px; opacity:0.9;">
+                Sign in to save & view your personal winter railway journeys, or return to Guest Demo mode anytime.
             </p>
         </div>
         """,
@@ -144,34 +145,22 @@ def _render_starting_auth_screen() -> None:
 
     _, center_col, _ = st.columns([1, 2.2, 1])
     with center_col:
-        st.markdown(
-            """
-            <div class="fg-card">
-                <div class="fg-card-title">Welcome Traveller</div>
-                <div class="fg-card-sub" style="margin-top:0;">
-                    Sign in to access your saved winter journeys, or continue instantly in Guest Demo mode.
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
         tab_in, tab_reg = st.tabs(["Sign In", "Create Account"])
         with tab_in:
-            with st.form("start_signin_form"):
+            with st.form("account_signin_form"):
                 si_email = st.text_input("Email Address", placeholder="passenger@example.com")
                 si_pwd = st.text_input("Password", type="password", placeholder="Enter your password")
                 si_submit = st.form_submit_button("Sign In to FogGuard AI", type="primary", width="stretch")
             if si_submit:
                 try:
                     st.session_state.auth_user = authenticate_user(si_email, si_pwd)
-                    st.session_state.auth_completed = True
+                    st.session_state.show_auth_panel = False
                     st.rerun()
                 except AuthError as exc:
                     st.error(str(exc))
 
         with tab_reg:
-            with st.form("start_register_form"):
+            with st.form("account_register_form"):
                 reg_name = st.text_input("Full Name", placeholder="Raj Kumar")
                 reg_email = st.text_input("Email Address", placeholder="raj@example.com")
                 reg_pwd = st.text_input("Password (6+ characters)", type="password")
@@ -179,15 +168,14 @@ def _render_starting_auth_screen() -> None:
             if reg_submit:
                 try:
                     st.session_state.auth_user = register_user(reg_name, reg_email, reg_pwd)
-                    st.session_state.auth_completed = True
+                    st.session_state.show_auth_panel = False
                     st.rerun()
                 except AuthError as exc:
                     st.error(str(exc))
 
         st.divider()
-        if st.button("Continue as Guest / Demo Traveller", key="guest_continue_btn", width="stretch"):
-            st.session_state.auth_user = guest_session()
-            st.session_state.auth_completed = True
+        if st.button("← Back to Dashboard (Guest Demo)", key="back_to_dashboard_btn", width="stretch"):
+            st.session_state.show_auth_panel = False
             st.rerun()
 
         st.caption(
@@ -254,8 +242,8 @@ def _ensure_agent_report() -> MultiAgentAnalysisReport:
 _init_state()
 apply_theme(st.session_state.dark_mode)
 
-if not st.session_state.auth_completed:
-    _render_starting_auth_screen()
+if st.session_state.show_auth_panel:
+    _render_auth_modal_page()
     st.stop()
 
 aws_status = get_aws_status(verify_live_sts=False)
@@ -270,12 +258,11 @@ with st.sidebar:
         st.success(f"Signed in: **{auth_user['name']}**")
         if st.button("Sign Out", width="stretch"):
             st.session_state.auth_user = guest_session()
-            st.session_state.auth_completed = False
             st.rerun()
     else:
         st.info("Mode: **Guest Demo Traveller**")
-        if st.button("Sign In / Switch Account", width="stretch"):
-            st.session_state.auth_completed = False
+        if st.button("Sign In / Create Account", width="stretch"):
+            st.session_state.show_auth_panel = True
             st.rerun()
 
     st.divider()
@@ -311,9 +298,9 @@ if selected_page == "Home / Overview":
     st.markdown(
         """
         <div class="fg-banner">
-            <h1>FogGuard AI – Winter Travel Intelligence</h1>
-            <p style="margin-top:6px; opacity:0.9;">
-                Deterministic railway connection risk analysis, winter fog intelligence, and AWS Strands multi-agent guidance.
+            <h1>🚆 FogGuard AI – Winter Travel Intelligence</h1>
+            <p style="margin-top:6px; opacity:0.92; font-size:0.98rem;">
+                Know if your train connection is safe before winter fog disrupts your journey.
                 &nbsp;|&nbsp; <strong>Made by Raj</strong>
             </p>
         </div>
@@ -321,8 +308,20 @@ if selected_page == "Home / Overview":
         unsafe_allow_html=True,
     )
     render_data_and_aws_badges(aws_status, st.session_state.weather_report)
-    st.write("")
 
+    # 1-Click Scenario Explorer (makes the landing page immediately interactive & engaging)
+    samples = get_sample_corridors()
+    if samples:
+        st.markdown("**Try a 1-Click Winter Scenario:**")
+        s_cols = st.columns(min(4, len(samples)))
+        for idx, sample in enumerate(samples[:4]):
+            short_name = sample["label"].replace("(", "· ").replace(")", "")
+            if s_cols[idx].button(short_name, key=f"home_preset_{idx}", width="stretch"):
+                st.session_state.journey_input_raw = _sample_to_journey_dict(sample)
+                _recalculate_active_journey(run_agents=True, trigger_alerts=False)
+                st.rerun()
+
+    st.write("")
     render_journey_summary_strip(
         st.session_state.journey,
         st.session_state.assessment,
@@ -330,7 +329,7 @@ if selected_page == "Home / Overview":
         dark_mode=st.session_state.dark_mode,
     )
 
-    col_left, col_right = st.columns([1.4, 1])
+    col_left, col_right = st.columns([1.45, 1])
     with col_left:
         st.markdown("### Current Journey Summary")
         j = st.session_state.journey
@@ -338,10 +337,16 @@ if selected_page == "Home / Overview":
         st.markdown(
             f"""
             <div class="fg-card">
-                <div class="fg-card-title">Itinerary Overview</div>
-                <p><strong>Route:</strong> {j['origin_station']} → <strong>{j['hub_station']}</strong> → {j['destination_station']}</p>
-                <p><strong>Incoming Train:</strong> {j['first_train_number']} — {j['first_train_name']} (Arrives {j['first_arrival_time']})</p>
-                <p><strong>Connecting Train:</strong> {j['connecting_train_number']} — {j['connecting_train_name']} (Departs {j['connecting_departure_time']})</p>
+                <div class="fg-card-title">Live Itinerary & Transfer Track</div>
+                <div class="fg-route-track">
+                    <span class="fg-route-node">🚉 {j['origin_station']}</span>
+                    <span class="fg-route-line"></span>
+                    <span class="fg-route-node">🔄 {j['hub_station']} ({a.scheduled_connection_minutes}m)</span>
+                    <span class="fg-route-line"></span>
+                    <span class="fg-route-node">🏁 {j['destination_station']}</span>
+                </div>
+                <p><strong>Incoming Train:</strong> {j['first_train_number']} — {j['first_train_name']} (Arrives <strong>{j['first_arrival_time']}</strong>)</p>
+                <p><strong>Connecting Train:</strong> {j['connecting_train_number']} — {j['connecting_train_name']} (Departs <strong>{j['connecting_departure_time']}</strong>)</p>
                 <p><strong>Verdict:</strong> {a.risk_summary} Max tolerable delay before missing transfer: <strong>{a.max_tolerable_delay_minutes} min</strong>.</p>
             </div>
             """,
@@ -350,27 +355,25 @@ if selected_page == "Home / Overview":
 
     with col_right:
         st.markdown("### Quick Actions")
-        if st.button("Plan / Edit Journey", width="stretch", type="primary"):
+        if st.button("🚆 Plan / Edit Your Journey", width="stretch", type="primary"):
             st.session_state.active_page = "Journey Planner"
             st.rerun()
-        if st.button("Run 5-Agent Risk & AI Analysis", width="stretch"):
+        if st.button("🤖 Run 5-Agent Risk & AI Analysis", width="stretch"):
             _ensure_agent_report()
             st.session_state.active_page = "Connection Risk Analysis"
             st.rerun()
-        if st.button("Simulate Delay Scenarios (0–60m)", width="stretch"):
+        if st.button("⏱️ Simulate Delay Scenarios (0–60m)", width="stretch"):
             st.session_state.active_page = "Delay Simulator"
             st.rerun()
-        if st.button("Ask AI Travel Assistant", width="stretch"):
+        if st.button("💬 Ask AI Travel Assistant", width="stretch"):
             st.session_state.active_page = "AI Travel Assistant"
             st.rerun()
+
+    render_how_it_works_strip()
 
     report = st.session_state.get("agent_report")
     if report is not None:
         st.info(f"**AI Decision Summary:** {report.final_decision.executive_recommendation}")
-    else:
-        st.info(
-            "Tip: Visit **Journey Planner** to enter your own trains or load a winter corridor preset, then run **Connection Risk Analysis**."
-        )
 
 
 # --- PAGE 2: JOURNEY PLANNER ---

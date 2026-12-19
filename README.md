@@ -46,6 +46,9 @@ Every winter, dense fog and poor visibility disrupt railway schedules across maj
 
 ## 3A. Screenshots
 
+### Home / Overview (1-Click Scenarios, Route Track & 3-Step Guide)
+![Home Overview](screenshots/home_overview.png)
+
 ### Connection Risk Analysis & AWS Strands Multi-Agent View
 ![Connection Risk Analysis](screenshots/connection_risk_analysis.png)
 
