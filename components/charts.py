@@ -29,7 +29,7 @@ def build_risk_gauge_chart(risk_score: int, risk_category: str, dark_mode: bool 
             mode="gauge+number",
             value=risk_score,
             number={"suffix": "/100"},
-            title={"text": f"Connection Risk Score ({risk_category})", "font": {"size": 15}},
+            title={"text": f"Risk Score ({risk_category})", "font": {"size": 14}},
             gauge={
                 "axis": {"range": [0, 100], "tickwidth": 1},
                 "bar": {"color": bar_color},
@@ -73,7 +73,7 @@ def build_time_budget_chart(
     )
     fig.add_hline(y=0, line_dash="dash", line_color="#94a3b8")
     fig.update_layout(
-        title="Connection Time Budget Breakdown (Minutes)",
+        title="Time Budget Breakdown (min)",
         yaxis_title="Minutes",
         height=310,
         margin=dict(l=20, r=20, t=45, b=20),
@@ -157,4 +157,61 @@ def build_visibility_chart(visibility_meters: int | None, dark_mode: bool = True
         )
     )
     fig.update_layout(height=250, margin=dict(l=20, r=20, t=45, b=10), **theme)
+    return fig
+
+
+def build_multi_leg_comparison_chart(
+    connections: list[dict],
+    leg_assessments: list[dict],
+    dark_mode: bool = True,
+) -> go.Figure:
+    """Visualize net safety margin and risk score across all legs of a multi-train journey."""
+    theme = _plotly_template(dark_mode)
+    labels = [
+        f"Leg {idx + 1}: {c['hub_station'].split('(')[0].strip()}"
+        for idx, c in enumerate(connections)
+    ]
+    margins = [leg["safety_margin_minutes"] for leg in leg_assessments]
+    scores = [leg["risk_score"] for leg in leg_assessments]
+    colors = [
+        "#10b981" if leg["risk_category"] == "LOW RISK" else (
+            "#f59e0b" if leg["risk_category"] == "MEDIUM RISK" else (
+                "#f97316" if leg["risk_category"] == "HIGH RISK" else "#ef4444"
+            )
+        )
+        for leg in leg_assessments
+    ]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            x=labels,
+            y=margins,
+            name="Net Safety Margin (min)",
+            marker_color=colors,
+            text=[f"{m} min" for m in margins],
+            textposition="auto",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=labels,
+            y=scores,
+            name="Risk Score (0-100)",
+            yaxis="y2",
+            mode="lines+markers",
+            line=dict(color="#38bdf8", width=3),
+            marker=dict(size=9),
+        )
+    )
+    fig.add_hline(y=0, line_dash="dash", line_color="#ef4444")
+    fig.update_layout(
+        title="Multi-Connection Leg Comparison: Safety Margin vs Risk Score",
+        yaxis=dict(title="Net Safety Margin (min)"),
+        yaxis2=dict(title="Risk Score (0-100)", overlaying="y", side="right", range=[0, 105]),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        height=330,
+        margin=dict(l=20, r=20, t=60, b=20),
+        **theme,
+    )
     return fig

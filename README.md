@@ -29,9 +29,9 @@ Every winter, dense fog and poor visibility disrupt railway schedules across maj
 
 ## 3. Key Features
 
-- **Smart Journey Planner**: Supports single and multi-connection itineraries, strict input validation (`HH:MM`), automatic overnight midnight-crossover handling (`23:45 -> 00:45`), and curated winter corridor presets (`data/sample_journeys.csv`).
+- **Smart Journey Planner**: Supports single and multi-connection itineraries, strict input validation (`HH:MM`), automatic overnight & explicit multi-day offsets (`+0/+1/+2 days`), passenger mobility profiles (`Solo`, `Family / Heavy Luggage +10m`, `Senior / Wheelchair +15m`), and curated winter corridor presets (`data/sample_journeys.csv`).
 - **Deterministic Connection Risk Engine**: Classifies journeys into `LOW RISK`, `MEDIUM RISK`, `HIGH RISK`, or `CRITICAL RISK` with a full step-by-step calculation breakdown table.
-- **Fog & Weather Intelligence**: Retrieves live temperature, humidity, visibility (meters), and observation timestamps via OpenWeatherMap (`OPENWEATHER_API_KEY`), detects stale data (`> 30 min`), and offers a clearly labelled Simulation Mode when unconfigured.
+- **Dual-Station Fog & Weather Intelligence**: Retrieves live temperature, humidity, visibility (meters), and observation timestamps for both **origin** and **interchange hub** stations via OpenWeatherMap (`OPENWEATHER_API_KEY`), detects stale data (`> 30 min`), suggests an advisory fog stress-test, and offers a clearly labelled Simulation Mode when unconfigured.
 - **5-Agent AWS Strands Pipeline**:
   1. `JourneyAnalysisAgent` — validates schedule structure and overnight crossovers.
   2. `DelayRiskAgent` — interprets deterministic risk margins and delay break-even thresholds.
@@ -41,6 +41,16 @@ Every winter, dense fog and poor visibility disrupt railway schedules across maj
 - **Intelligent Passenger Assistant**: Conversational Q&A grounded in active journey context and live what-if delay simulation (`simulate_what_if_delay_tool`).
 - **Delay Scenario Simulator**: Compares 0, 15, 30, 45, 60 min + custom delay scenarios with interactive Plotly dual-axis comparison charts.
 - **Passenger Alerts & Journey History**: Evaluates High/Critical risk, delay jump (`>= 15 min`), and fog alerts; dispatches via **Amazon SNS** / **Amazon EventBridge** when configured or logs clearly labelled simulated local alerts; persists history to **Amazon DynamoDB** with automatic **SQLite** fallback.
+
+---
+
+## 3A. Screenshots
+
+### Connection Risk Analysis & AWS Strands Multi-Agent View
+![Connection Risk Analysis](screenshots/connection_risk_analysis.png)
+
+### Delay Scenario Simulator (0–60m + Custom & Fog Stress-Test)
+![Delay Simulator](screenshots/delay_simulator.png)
 
 ---
 
@@ -175,11 +185,18 @@ Tests verify safe connections, tight connections, missed connections, critical i
 2. Visit [share.streamlit.io](https://share.streamlit.io), select `RAJ-15012006/aws_hackathon`, and set `app.py` as the main file.
 3. Add optional secrets (`OPENWEATHER_API_KEY`, AWS credentials) in Streamlit Secrets.
 
-### AWS Cloud Setup (Optional Live Cloud Services)
+### AWS Cloud Setup (One-Command SAM Deployment)
+A ready-to-deploy AWS SAM template is included at `template.yaml` to provision `FogGuardJourneys` and `FogGuardAlerts` DynamoDB tables, the `FogGuardPassengerAlerts` SNS topic, and the EventBridge-scheduled `FogGuardConnectionMonitor` Lambda function:
+
+```bash
+sam build && sam deploy --guided
+```
+
+Or configure manually:
 1. Enable Amazon Bedrock model access in your AWS region.
 2. Create DynamoDB tables `FogGuardJourneys` (partition key `journey_id`) and `FogGuardAlerts` (partition key `alert_id`).
 3. Create an SNS topic and set `SNS_TOPIC_ARN` in `.env`.
-4. Package `core/`, `services/`, and `config.py` to deploy `services.aws_lambda_handler.lambda_handler` behind an Amazon EventBridge schedule.
+4. Deploy `services.aws_lambda_handler.lambda_handler` behind an Amazon EventBridge schedule.
 
 ---
 

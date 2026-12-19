@@ -66,20 +66,20 @@ def apply_theme(dark_mode: bool = True) -> None:
             background-color: {bg_card};
             border: 1px solid {border_card};
             border-radius: 14px;
-            padding: 18px 20px;
+            padding: 15px 16px;
             margin-bottom: 14px;
             box-shadow: 0 4px 14px rgba(2, 12, 27, 0.08);
         }}
         .fg-card-title {{
-            font-size: 0.82rem;
+            font-size: 0.74rem;
             text-transform: uppercase;
-            letter-spacing: 0.06em;
+            letter-spacing: 0.04em;
             color: {text_muted};
             font-weight: 600;
             margin-bottom: 6px;
         }}
         .fg-card-value {{
-            font-size: 1.55rem;
+            font-size: 1.4rem;
             font-weight: 700;
             color: {text_primary};
             line-height: 1.25;

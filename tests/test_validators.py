@@ -22,6 +22,12 @@ def test_same_day_connection():
     assert minutes == 75
 
 
+def test_explicit_multi_day_offset():
+    minutes, is_overnight = compute_scheduled_connection_minutes("10:00", "11:30", departure_day_offset=1)
+    assert is_overnight is True
+    assert minutes == 1530
+
+
 @pytest.mark.parametrize("bad_time", ["", "25:00", "12:60", "abc", "99:99"])
 def test_invalid_time_formats_rejected(bad_time):
     with pytest.raises(ValidationError):

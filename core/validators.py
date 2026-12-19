@@ -158,6 +158,7 @@ def validate_connection_input(
         ).strftime("%H:%M"),
         "scheduled_connection_minutes": scheduled_minutes,
         "is_overnight": is_overnight,
+        "departure_day_offset": (1 if is_overnight and departure_day_offset is None else (departure_day_offset or 0)),
         "transfer_duration_minutes": transfer_min,
         "expected_delay_minutes": delay_min,
     }

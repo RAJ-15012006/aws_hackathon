@@ -54,7 +54,7 @@ def render_calculation_breakdown(assessment: ConnectionAssessment) -> None:
     """Display the transparent step-by-step calculation breakdown table."""
     st.subheader("Transparent Calculation Breakdown")
     df = pd.DataFrame(assessment.calculation_breakdown)
-    st.dataframe(df, use_container_width=True, hide_index=True)
+    st.dataframe(df, width="stretch", hide_index=True)
     st.caption(
         f"Configured thresholds: Tight Margin < {assessment.thresholds_used['tight_margin_minutes']} min | "
         f"Critical Risk = Scheduled Layover < Required Platform Transfer Time."

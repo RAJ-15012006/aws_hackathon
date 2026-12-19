@@ -289,3 +289,56 @@ def fetch_weather_for_station(
             is_simulated=False,
             error_message=err,
         )
+
+
+_FOG_SEVERITY_RANK: dict[str, int] = {
+    "UNAVAILABLE": 0,
+    "NONE": 1,
+    "MODERATE_HAZE_MIST": 2,
+    "FOG_LOW_VISIBILITY": 3,
+    "DENSE_FOG": 4,
+}
+
+_FOG_ADVISORY_STRESS_DELAY_MIN: dict[str, int] = {
+    "UNAVAILABLE": 0,
+    "NONE": 0,
+    "MODERATE_HAZE_MIST": 5,
+    "FOG_LOW_VISIBILITY": 15,
+    "DENSE_FOG": 30,
+}
+
+
+def fetch_corridor_weather(
+    origin_station: str,
+    hub_station: str,
+    *,
+    api_key: str | None = None,
+    allow_simulation_fallback: bool = True,
+    simulation_preset: str = "Moderate Mist / Haze (Simulated)",
+    force_simulation: bool = False,
+) -> dict[str, Any]:
+    """Retrieve weather for both starting and interchange stations plus advisory fog stress-test delta."""
+    origin_report = fetch_weather_for_station(
+        origin_station,
+        api_key=api_key,
+        allow_simulation_fallback=allow_simulation_fallback,
+        simulation_preset=simulation_preset,
+        force_simulation=force_simulation,
+    )
+    hub_report = fetch_weather_for_station(
+        hub_station,
+        api_key=api_key,
+        allow_simulation_fallback=allow_simulation_fallback,
+        simulation_preset=simulation_preset,
+        force_simulation=force_simulation,
+    )
+    worst_level = max(
+        [origin_report.fog_alert_level, hub_report.fog_alert_level],
+        key=lambda lvl: _FOG_SEVERITY_RANK.get(lvl, 0),
+    )
+    return {
+        "origin_weather": origin_report,
+        "hub_weather": hub_report,
+        "worst_fog_alert_level": worst_level,
+        "advisory_stress_delay_minutes": _FOG_ADVISORY_STRESS_DELAY_MIN.get(worst_level, 0),
+    }

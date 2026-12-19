@@ -7,10 +7,13 @@ import time
 from unittest.mock import MagicMock, patch
 
 from agents.decision_agent import answer_passenger_question, run_multi_agent_analysis
+from components.charts import build_multi_leg_comparison_chart
 from core.journey_planner import JourneyConnectionInput, plan_and_assess_journey
 from services.aws_lambda_handler import lambda_handler
+from services.aws_service import list_journey_records
 from services.notification_service import evaluate_alert_triggers
-from services.weather_service import fetch_weather_for_station
+from services.railway_service import compute_adjusted_transfer_duration
+from services.weather_service import fetch_corridor_weather, fetch_weather_for_station
 
 
 def test_weather_missing_key_uses_honest_simulation_or_unavailable():
@@ -139,3 +142,62 @@ def test_alert_triggers_and_lambda_handler():
     assert lambda_resp["statusCode"] == 200
     body = json.loads(lambda_resp["body"])
     assert body["assessment"]["risk_category"] == "HIGH RISK"
+
+
+def test_corridor_weather_mobility_profiles_and_multi_leg_chart():
+    corridor = fetch_corridor_weather(
+        "New Delhi (NDLS)",
+        "Kanpur Central (CNB)",
+        api_key="",
+        force_simulation=True,
+        simulation_preset="Dense Winter Fog (Simulated)",
+    )
+    assert corridor["worst_fog_alert_level"] == "DENSE_FOG"
+    assert corridor["advisory_stress_delay_minutes"] == 30
+
+    assert compute_adjusted_transfer_duration(15, "Standard / Solo Traveller (+0 min)") == 15
+    assert compute_adjusted_transfer_duration(15, "Family / Heavy Luggage (+10 min)") == 25
+    assert compute_adjusted_transfer_duration(15, "Senior Citizen / Wheelchair Assistance (+15 min)") == 30
+
+    fig = build_multi_leg_comparison_chart(
+        [{"hub_station": "Kanpur (CNB)"}, {"hub_station": "Patna (PNBE)"}],
+        [
+            {"safety_margin_minutes": 15, "risk_score": 44, "risk_category": "MEDIUM RISK"},
+            {"safety_margin_minutes": -10, "risk_score": 80, "risk_category": "HIGH RISK"},
+        ],
+    )
+    assert len(fig.data) == 2
+
+
+def test_dynamodb_read_back_when_configured():
+    mock_table = MagicMock()
+    mock_table.scan.return_value = {
+        "Items": [
+            {
+                "journey_id": "ddb-001",
+                "created_at_utc": "2026-12-19 12:00:00 UTC",
+                "origin_station": "NDLS",
+                "hub_station": "CNB",
+                "destination_station": "LKO",
+                "risk_category": "MEDIUM RISK",
+                "risk_score": 52,
+                "expected_delay_minutes": 20,
+                "safety_margin_minutes": 10,
+                "payload_json": "{}",
+            }
+        ]
+    }
+    mock_ddb = MagicMock()
+    mock_ddb.Table.return_value = mock_table
+    mock_session = MagicMock()
+    mock_session.resource.return_value = mock_ddb
+
+    with patch("services.aws_service.CONFIG") as mock_cfg, patch(
+        "services.aws_service._create_boto_session", return_value=mock_session
+    ):
+        mock_cfg.has_aws_credentials = True
+        mock_cfg.dynamodb_journeys_table = "FogGuardJourneys"
+        rows = list_journey_records(limit=10, use_aws=True)
+        assert len(rows) == 1
+        assert rows[0]["journey_id"] == "ddb-001"
+        assert rows[0]["persistence_backend"] == "AWS_DYNAMODB"

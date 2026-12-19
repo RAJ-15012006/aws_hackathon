@@ -129,6 +129,8 @@ def save_journey_record(
                     "destination_station": journey_payload.get("destination_station", ""),
                     "risk_category": assessment_payload.get("risk_category", ""),
                     "risk_score": int(assessment_payload.get("risk_score", 0)),
+                    "expected_delay_minutes": int(assessment_payload.get("expected_delay_minutes", 0)),
+                    "safety_margin_minutes": int(assessment_payload.get("safety_margin_minutes", 0)),
                     "payload_json": json.dumps(combined),
                 }
             )
@@ -169,8 +171,36 @@ def save_journey_record(
     }
 
 
-def list_journey_records(limit: int = 25) -> list[dict[str, Any]]:
-    """List saved journey assessments from local SQLite cache (or DynamoDB when configured)."""
+def list_journey_records(limit: int = 25, *, use_aws: bool = True) -> list[dict[str, Any]]:
+    """List saved journey assessments from Amazon DynamoDB when configured, with local SQLite fallback."""
+    if use_aws and CONFIG.has_aws_credentials:
+        try:
+            ddb = _create_boto_session().resource("dynamodb")
+            table = ddb.Table(CONFIG.dynamodb_journeys_table)
+            items = table.scan(Limit=limit).get("Items", [])
+            if items:
+                normalized = []
+                for it in items:
+                    normalized.append(
+                        {
+                            "journey_id": it.get("journey_id", ""),
+                            "created_at_utc": it.get("created_at_utc", ""),
+                            "origin_station": it.get("origin_station", ""),
+                            "hub_station": it.get("hub_station", ""),
+                            "destination_station": it.get("destination_station", ""),
+                            "risk_category": it.get("risk_category", ""),
+                            "risk_score": int(it.get("risk_score", 0)),
+                            "expected_delay_minutes": int(it.get("expected_delay_minutes", 0)),
+                            "safety_margin_minutes": int(it.get("safety_margin_minutes", 0)),
+                            "persistence_backend": "AWS_DYNAMODB",
+                            "payload_json": it.get("payload_json", "{}"),
+                        }
+                    )
+                normalized.sort(key=lambda x: x["created_at_utc"], reverse=True)
+                return normalized[:limit]
+        except (BotoCoreError, ClientError, NoCredentialsError):
+            pass
+
     _init_local_db()
     with sqlite3.connect(LOCAL_DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
@@ -317,8 +347,31 @@ def save_alert_record(
     }
 
 
-def list_alert_records(limit: int = 30) -> list[dict[str, Any]]:
-    """List persisted passenger alerts from local SQLite."""
+def list_alert_records(limit: int = 30, *, use_aws: bool = True) -> list[dict[str, Any]]:
+    """List persisted passenger alerts from DynamoDB when configured, with local SQLite fallback."""
+    if use_aws and CONFIG.has_aws_credentials:
+        try:
+            ddb = _create_boto_session().resource("dynamodb")
+            table = ddb.Table(CONFIG.dynamodb_alerts_table)
+            items = table.scan(Limit=limit).get("Items", [])
+            if items:
+                normalized = [
+                    {
+                        "alert_id": it.get("alert_id", ""),
+                        "created_at_utc": it.get("created_at_utc", ""),
+                        "severity": it.get("severity", ""),
+                        "trigger_reason": it.get("trigger_reason", ""),
+                        "message": it.get("message", ""),
+                        "delivery_mode": it.get("delivery_mode", ""),
+                        "payload_json": it.get("payload_json", "{}"),
+                    }
+                    for it in items
+                ]
+                normalized.sort(key=lambda x: x["created_at_utc"], reverse=True)
+                return normalized[:limit]
+        except (BotoCoreError, ClientError, NoCredentialsError):
+            pass
+
     _init_local_db()
     with sqlite3.connect(LOCAL_DB_PATH) as conn:
         conn.row_factory = sqlite3.Row

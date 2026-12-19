@@ -1,0 +1,85 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  FogGuard AI - Winter Travel Intelligence & Railway Connection Safety Platform.
+  Deploys DynamoDB tables, SNS Alert Topic, and EventBridge-scheduled Lambda Monitor.
+
+Parameters:
+  OpenWeatherApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional OpenWeatherMap API key for live visibility telemetry.
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 20
+    MemorySize: 256
+
+Resources:
+  FogGuardJourneysTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FogGuardJourneys
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: journey_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: journey_id
+          KeyType: HASH
+
+  FogGuardAlertsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FogGuardAlerts
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: alert_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: alert_id
+          KeyType: HASH
+
+  FogGuardAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: FogGuardPassengerAlerts
+
+  FogGuardMonitorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: FogGuardConnectionMonitor
+      CodeUri: .
+      Handler: services.aws_lambda_handler.lambda_handler
+      Environment:
+        Variables:
+          DYNAMODB_JOURNEYS_TABLE: !Ref FogGuardJourneysTable
+          DYNAMODB_ALERTS_TABLE: !Ref FogGuardAlertsTable
+          SNS_TOPIC_ARN: !Ref FogGuardAlertsTopic
+          OPENWEATHER_API_KEY: !Ref OpenWeatherApiKey
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FogGuardJourneysTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FogGuardAlertsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt FogGuardAlertsTopic.TopicName
+      Events:
+        WinterFogCheckSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            Enabled: false
+            Description: Optional scheduled winter connection monitoring check
+
+Outputs:
+  JourneysTableName:
+    Value: !Ref FogGuardJourneysTable
+  AlertsTableName:
+    Value: !Ref FogGuardAlertsTable
+  SnsTopicArn:
+    Value: !Ref FogGuardAlertsTopic
+  MonitorFunctionArn:
+    Value: !GetAtt FogGuardMonitorFunction.Arn
