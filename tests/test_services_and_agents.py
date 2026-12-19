@@ -9,8 +9,9 @@ from unittest.mock import MagicMock, patch
 from agents.decision_agent import answer_passenger_question, run_multi_agent_analysis
 from components.charts import build_multi_leg_comparison_chart
 from core.journey_planner import JourneyConnectionInput, plan_and_assess_journey
+from services.auth_service import AuthError, authenticate_user, guest_session, register_user
 from services.aws_lambda_handler import lambda_handler
-from services.aws_service import list_journey_records
+from services.aws_service import list_journey_records, save_journey_record
 from services.notification_service import evaluate_alert_triggers
 from services.railway_service import compute_adjusted_transfer_duration
 from services.weather_service import fetch_corridor_weather, fetch_weather_for_station
@@ -201,3 +202,107 @@ def test_dynamodb_read_back_when_configured():
         assert len(rows) == 1
         assert rows[0]["journey_id"] == "ddb-001"
         assert rows[0]["persistence_backend"] == "AWS_DYNAMODB"
+
+
+def test_auth_registration_signin_and_user_scoped_journeys():
+    import pytest
+
+    guest = guest_session()
+    assert guest["user_id"] == "guest"
+    assert guest["auth_mode"] == "GUEST_DEMO"
+
+    user = register_user("Raj Kumar", "raj@example.com", "WinterFog123")
+    assert user["email"] == "raj@example.com"
+    assert user["auth_mode"] == "SIGNED_IN_ACCOUNT"
+
+    signed_in = authenticate_user("raj@example.com", "WinterFog123")
+    assert signed_in["user_id"] == user["user_id"]
+
+    with pytest.raises(AuthError):
+        authenticate_user("raj@example.com", "WrongPassword")
+
+    with pytest.raises(AuthError):
+        register_user("Raj Dup", "raj@example.com", "WinterFog123")
+
+    inp = JourneyConnectionInput(
+        origin_station="Delhi",
+        hub_station="Kanpur",
+        destination_station="Lucknow",
+        first_train_number="12004",
+        first_train_name="Shatabdi",
+        first_arrival_time="12:40",
+        connecting_train_number="12180",
+        connecting_train_name="Intercity",
+        connecting_departure_time="13:25",
+        transfer_duration_minutes=15,
+        expected_delay_minutes=20,
+    )
+    journey, assessment = plan_and_assess_journey(inp)
+    save_journey_record(journey, assessment.to_dict(), user_id=user["user_id"], use_aws=False)
+    save_journey_record(journey, assessment.to_dict(), user_id="other_user", use_aws=False)
+
+    raj_rows = list_journey_records(limit=10, user_id=user["user_id"], use_aws=False)
+    assert len(raj_rows) == 1
+    assert raj_rows[0]["user_id"] == user["user_id"]
+
+
+def test_all_five_agents_and_assistant_tool_execution():
+    from agents.weather_agent import inspect_station_weather_tool
+
+    tool_json = json.loads(inspect_station_weather_tool("Kanpur Central (CNB)", force_simulation=True))
+    assert tool_json["is_simulated"] is True
+    assert tool_json["resolved_city"] == "Kanpur"
+
+    inp = JourneyConnectionInput(
+        origin_station="New Delhi (NDLS)",
+        hub_station="Kanpur Central (CNB)",
+        destination_station="Lucknow NR (LKO)",
+        first_train_number="12004",
+        first_train_name="Swarna Shatabdi",
+        first_arrival_time="12:40",
+        connecting_train_number="12180",
+        connecting_train_name="Agra Intercity",
+        connecting_departure_time="13:25",
+        transfer_duration_minutes=15,
+        expected_delay_minutes=20,
+    )
+    journey, assessment = plan_and_assess_journey(inp)
+    weather = fetch_weather_for_station("Kanpur Central (CNB)", api_key="", force_simulation=True)
+    report = run_multi_agent_analysis(
+        journey=journey,
+        assessment=assessment,
+        weather_report=weather,
+        prefer_bedrock=False,
+    )
+
+    agent_names = [t["agent_name"] for t in report.execution_traces]
+    assert agent_names == [
+        "JourneyAnalysisAgent",
+        "DelayRiskAgent",
+        "WeatherIntelligenceAgent",
+        "AlternativePlanningAgent",
+        "DecisionSupportAgent",
+    ]
+    assert all(len(t["tools_registered"]) == 1 for t in report.execution_traces)
+    assert report.journey_analysis.scheduled_connection_minutes == 45
+    assert report.delay_risk.risk_category == "MEDIUM RISK"
+    assert report.weather_intelligence.resolved_city == "Kanpur"
+    assert len(report.alternative_plan.feasible_actions) >= 1
+    assert report.final_decision.risk_score == assessment.risk_score
+
+    for q in [
+        "Will I miss my connecting train?",
+        "How much transfer time do I have?",
+        "What should I do if my train is delayed?",
+        "What is the fog weather status?",
+    ]:
+        ans, trace = answer_passenger_question(
+            question=q,
+            journey=journey,
+            assessment=assessment,
+            weather_report=weather,
+            multi_agent_report=report,
+            prefer_bedrock=False,
+        )
+        assert ans.answer.strip()
+        assert trace["agent_name"] == "PassengerAssistantAgent"

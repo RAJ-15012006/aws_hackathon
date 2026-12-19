@@ -1,6 +1,6 @@
 # FogGuard AI – Winter Travel Intelligence & Railway Connection Safety Platform
 
-**Built for Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)**
+**Made by Raj · Built for Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)**
 
 FogGuard AI is a data-driven winter travel safety platform that helps railway passengers evaluate train-to-train connection risks during winter fog disruptions, simulate incoming delays, monitor hub visibility, and receive grounded recommendations powered by **AWS Strands Agents** and **AWS Cloud Services**.
 

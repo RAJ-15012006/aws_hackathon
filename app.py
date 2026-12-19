@@ -32,6 +32,12 @@ from core.journey_planner import (
 )
 from core.scenario_simulator import simulate_delay_scenarios
 from core.validators import ValidationError
+from services.auth_service import (
+    AuthError,
+    authenticate_user,
+    guest_session,
+    register_user,
+)
 from services.aws_service import (
     get_aws_status,
     list_alert_records,
@@ -113,6 +119,8 @@ def _init_state() -> None:
         st.session_state.multi_leg_summary = None
     if "live_sts_result" not in st.session_state:
         st.session_state.live_sts_result = None
+    if "auth_user" not in st.session_state:
+        st.session_state.auth_user = guest_session()
 
 
 def _recalculate_active_journey(*, run_agents: bool = True, trigger_alerts: bool = True) -> None:
@@ -178,6 +186,43 @@ aws_status = get_aws_status(verify_live_sts=False)
 with st.sidebar:
     st.markdown("## 🚆 FogGuard AI")
     st.caption("Winter Travel & Railway Connection Safety")
+
+    auth_user = st.session_state.auth_user
+    if auth_user["auth_mode"] == "SIGNED_IN_ACCOUNT":
+        st.success(f"Signed in: **{auth_user['name']}**")
+        if st.button("Sign Out", width="stretch"):
+            st.session_state.auth_user = guest_session()
+            st.rerun()
+    else:
+        st.info("Mode: **Guest Demo Traveller**")
+        with st.expander("Sign In / Create Account"):
+            auth_tab_in, auth_tab_reg = st.tabs(["Sign In", "Register"])
+            with auth_tab_in:
+                with st.form("sidebar_signin_form"):
+                    si_email = st.text_input("Email", key="si_email")
+                    si_pwd = st.text_input("Password", type="password", key="si_pwd")
+                    si_submit = st.form_submit_button("Sign In", width="stretch")
+                if si_submit:
+                    try:
+                        st.session_state.auth_user = authenticate_user(si_email, si_pwd)
+                        st.success("Signed in!")
+                        st.rerun()
+                    except AuthError as exc:
+                        st.error(str(exc))
+            with auth_tab_reg:
+                with st.form("sidebar_register_form"):
+                    reg_name = st.text_input("Full Name", key="reg_name")
+                    reg_email = st.text_input("Email", key="reg_email")
+                    reg_pwd = st.text_input("Password (6+ chars)", type="password", key="reg_pwd")
+                    reg_submit = st.form_submit_button("Create Account", width="stretch")
+                if reg_submit:
+                    try:
+                        st.session_state.auth_user = register_user(reg_name, reg_email, reg_pwd)
+                        st.success("Account created & signed in!")
+                        st.rerun()
+                    except AuthError as exc:
+                        st.error(str(exc))
+
     st.divider()
 
     selected_page = st.radio(
@@ -202,6 +247,8 @@ with st.sidebar:
     st.markdown("### System Status")
     st.caption(f"AWS Credentials: {'Configured' if aws_status['credentials_configured'] else 'Local Fallback Mode'}")
     st.caption(f"Weather API: {'Live Key Set' if CONFIG.has_weather_api_key else 'Simulation Mode'}")
+    st.divider()
+    st.caption("**Made by Raj** · Winter Hacks 2026")
 
 
 # --- PAGE 1: HOME / OVERVIEW ---
@@ -212,6 +259,7 @@ if selected_page == "Home / Overview":
             <h1>FogGuard AI – Winter Travel Intelligence</h1>
             <p style="margin-top:6px; opacity:0.9;">
                 Deterministic railway connection risk analysis, winter fog intelligence, and AWS Strands multi-agent guidance.
+                &nbsp;|&nbsp; <strong>Made by Raj</strong>
             </p>
         </div>
         """,
@@ -408,6 +456,7 @@ elif selected_page == "Journey Planner":
                 saved = save_journey_record(
                     st.session_state.journey,
                     st.session_state.assessment.to_dict(),
+                    user_id=st.session_state.auth_user["user_id"],
                 )
                 st.success(
                     f"Journey evaluated (effective transfer: {effective_transfer} min) and saved "
@@ -773,7 +822,8 @@ elif selected_page == "Alerts and Journey History":
             st.caption("No alerts recorded yet.")
     with col_j:
         st.subheader("Saved Journey History")
-        journeys = list_journey_records(limit=20)
+        uid = st.session_state.auth_user["user_id"]
+        journeys = list_journey_records(limit=20, user_id=None if uid == "guest" else uid)
         if journeys:
             st.dataframe(pd.DataFrame(journeys).drop(columns=["payload_json"], errors="ignore"), width="stretch", hide_index=True)
         else:
@@ -786,8 +836,8 @@ elif selected_page == "About FogGuard AI":
     st.markdown(
         """
         ### Mission
-        **FogGuard AI** is a Winter Travel Intelligence and Railway Connection Safety Platform built for
-        **Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)**.
+        **FogGuard AI** is a Winter Travel Intelligence and Railway Connection Safety Platform **Made by Raj**
+        (Raj Samrendra Kumar) for **Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)**.
 
         During northern winter fog seasons, incoming trains frequently lose 30–120+ minutes, causing passengers
         to miss onward connecting trains. FogGuard AI replaces guesswork with transparent deterministic math,

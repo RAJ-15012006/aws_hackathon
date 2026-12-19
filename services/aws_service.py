@@ -22,6 +22,7 @@ def _init_local_db() -> None:
             CREATE TABLE IF NOT EXISTS journeys (
                 journey_id TEXT PRIMARY KEY,
                 created_at_utc TEXT NOT NULL,
+                user_id TEXT NOT NULL DEFAULT 'guest',
                 origin_station TEXT NOT NULL,
                 hub_station TEXT NOT NULL,
                 destination_station TEXT NOT NULL,
@@ -34,6 +35,10 @@ def _init_local_db() -> None:
             )
             """
         )
+        try:
+            conn.execute("ALTER TABLE journeys ADD COLUMN user_id TEXT NOT NULL DEFAULT 'guest'")
+        except sqlite3.OperationalError:
+            pass
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS alerts (
@@ -99,6 +104,7 @@ def save_journey_record(
     journey_payload: dict[str, Any],
     assessment_payload: dict[str, Any],
     *,
+    user_id: str = "guest",
     use_aws: bool = True,
 ) -> dict[str, Any]:
     """Persist a journey assessment to Amazon DynamoDB (if configured) and local SQLite."""
@@ -109,6 +115,7 @@ def save_journey_record(
     combined = {
         "journey_id": journey_id,
         "created_at_utc": created_at,
+        "user_id": user_id,
         "journey": journey_payload,
         "assessment": assessment_payload,
     }
@@ -124,6 +131,7 @@ def save_journey_record(
                 Item={
                     "journey_id": journey_id,
                     "created_at_utc": created_at,
+                    "user_id": user_id,
                     "origin_station": journey_payload.get("origin_station", ""),
                     "hub_station": journey_payload.get("hub_station", ""),
                     "destination_station": journey_payload.get("destination_station", ""),
@@ -142,14 +150,15 @@ def save_journey_record(
         conn.execute(
             """
             INSERT INTO journeys (
-                journey_id, created_at_utc, origin_station, hub_station, destination_station,
+                journey_id, created_at_utc, user_id, origin_station, hub_station, destination_station,
                 risk_category, risk_score, expected_delay_minutes, safety_margin_minutes,
                 payload_json, persistence_backend
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 journey_id,
                 created_at,
+                user_id,
                 journey_payload.get("origin_station", ""),
                 journey_payload.get("hub_station", ""),
                 journey_payload.get("destination_station", ""),
@@ -166,12 +175,18 @@ def save_journey_record(
     return {
         "journey_id": journey_id,
         "created_at_utc": created_at,
+        "user_id": user_id,
         "persistence_backend": backend,
         "aws_error": aws_error,
     }
 
 
-def list_journey_records(limit: int = 25, *, use_aws: bool = True) -> list[dict[str, Any]]:
+def list_journey_records(
+    limit: int = 25,
+    *,
+    user_id: str | None = None,
+    use_aws: bool = True,
+) -> list[dict[str, Any]]:
     """List saved journey assessments from Amazon DynamoDB when configured, with local SQLite fallback."""
     if use_aws and CONFIG.has_aws_credentials:
         try:
@@ -181,10 +196,14 @@ def list_journey_records(limit: int = 25, *, use_aws: bool = True) -> list[dict[
             if items:
                 normalized = []
                 for it in items:
+                    item_uid = it.get("user_id", "guest")
+                    if user_id and item_uid != user_id:
+                        continue
                     normalized.append(
                         {
                             "journey_id": it.get("journey_id", ""),
                             "created_at_utc": it.get("created_at_utc", ""),
+                            "user_id": item_uid,
                             "origin_station": it.get("origin_station", ""),
                             "hub_station": it.get("hub_station", ""),
                             "destination_station": it.get("destination_station", ""),
@@ -204,17 +223,31 @@ def list_journey_records(limit: int = 25, *, use_aws: bool = True) -> list[dict[
     _init_local_db()
     with sqlite3.connect(LOCAL_DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            """
-            SELECT journey_id, created_at_utc, origin_station, hub_station, destination_station,
-                   risk_category, risk_score, expected_delay_minutes, safety_margin_minutes,
-                   persistence_backend, payload_json
-            FROM journeys
-            ORDER BY created_at_utc DESC
-            LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
+        if user_id:
+            rows = conn.execute(
+                """
+                SELECT journey_id, created_at_utc, user_id, origin_station, hub_station, destination_station,
+                       risk_category, risk_score, expected_delay_minutes, safety_margin_minutes,
+                       persistence_backend, payload_json
+                FROM journeys
+                WHERE user_id = ?
+                ORDER BY created_at_utc DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT journey_id, created_at_utc, user_id, origin_station, hub_station, destination_station,
+                       risk_category, risk_score, expected_delay_minutes, safety_margin_minutes,
+                       persistence_backend, payload_json
+                FROM journeys
+                ORDER BY created_at_utc DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
     return [dict(r) for r in rows]
 
 
