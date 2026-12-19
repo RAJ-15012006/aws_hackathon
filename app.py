@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
-import pandas as pd
+import os
 import streamlit as st
+
+# Sync Streamlit Cloud secrets into os.environ BEFORE importing config or services
+if hasattr(st, "secrets"):
+    try:
+        for _k in st.secrets:
+            if _k not in os.environ and isinstance(st.secrets[_k], (str, int, float, bool)):
+                os.environ[_k] = str(st.secrets[_k])
+    except Exception:
+        pass
+
+import pandas as pd
 
 from agents.decision_agent import (
     MultiAgentAnalysisReport,
@@ -240,6 +251,8 @@ def _ensure_agent_report() -> MultiAgentAnalysisReport:
 
 
 _init_state()
+if "_pending_page" in st.session_state:
+    st.session_state.active_page = st.session_state.pop("_pending_page")
 apply_theme(st.session_state.dark_mode)
 
 if st.session_state.show_auth_panel:
@@ -270,10 +283,9 @@ with st.sidebar:
     selected_page = st.radio(
         "Navigation",
         PAGES,
-        index=PAGES.index(st.session_state.active_page),
+        key="active_page",
         label_visibility="collapsed",
     )
-    st.session_state.active_page = selected_page
 
     st.divider()
     st.session_state.dark_mode = st.toggle("Dark Navy Theme", value=st.session_state.dark_mode)
@@ -356,17 +368,17 @@ if selected_page == "Home / Overview":
     with col_right:
         st.markdown("### Quick Actions")
         if st.button("🚆 Plan / Edit Your Journey", width="stretch", type="primary"):
-            st.session_state.active_page = "Journey Planner"
+            st.session_state._pending_page = "Journey Planner"
             st.rerun()
         if st.button("🤖 Run 5-Agent Risk & AI Analysis", width="stretch"):
             _ensure_agent_report()
-            st.session_state.active_page = "Connection Risk Analysis"
+            st.session_state._pending_page = "Connection Risk Analysis"
             st.rerun()
         if st.button("⏱️ Simulate Delay Scenarios (0–60m)", width="stretch"):
-            st.session_state.active_page = "Delay Simulator"
+            st.session_state._pending_page = "Delay Simulator"
             st.rerun()
         if st.button("💬 Ask AI Travel Assistant", width="stretch"):
-            st.session_state.active_page = "AI Travel Assistant"
+            st.session_state._pending_page = "AI Travel Assistant"
             st.rerun()
 
     render_how_it_works_strip()
@@ -831,9 +843,9 @@ elif selected_page == "Alerts and Journey History":
 
     if not aws_status["credentials_configured"]:
         st.info(
-            "AWS credentials are not currently set in the environment, so cloud persistence and SNS/EventBridge alerts "
-            "run in transparent **Local SQLite / Simulated Alert Mode**. Configure `.env` with IAM credentials or deploy "
-            "`template.yaml` (AWS SAM) to enable live AWS delivery."
+            "AWS credentials are not currently configured, so cloud persistence and SNS/EventBridge alerts "
+            "run in transparent **Local SQLite / Simulated Alert Mode**. Note: on Streamlit Community Cloud, local "
+            "SQLite storage is ephemeral across container restarts—configure **Amazon DynamoDB** in Secrets for durable persistence."
         )
 
     st.divider()

@@ -206,6 +206,8 @@ Or configure manually:
 ## 11. Limitations & Future Improvements
 
 - **Railway Schedule Input**: Currently relies on user-entered timings and curated sample winter templates because no official free public Indian Railways live feed is connected.
+- **Ephemeral Storage in Local Fallback Mode**: When running without AWS DynamoDB credentials on Streamlit Community Cloud, the local SQLite database (`data/fogguard_local.db`) is container-ephemeral and resets when the app restarts.
+- **EventBridge Schedule**: Disabled (`Enabled: false`) by default in `template.yaml` until a target payload and deployed DynamoDB/SNS stack are provisioned.
 - **Future Improvements**:
   - Integrate authorized national railway live-running APIs for automatic delay ingestion.
   - Add multi-passenger SMS/WhatsApp subscriptions via Amazon SNS.

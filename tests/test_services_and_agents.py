@@ -306,3 +306,13 @@ def test_all_five_agents_and_assistant_tool_execution():
         )
         assert ans.answer.strip()
         assert trace["agent_name"] == "PassengerAssistantAgent"
+
+
+def test_dynamic_config_reads_late_synced_env_vars(monkeypatch):
+    from config import CONFIG
+
+    monkeypatch.setenv("OPENWEATHER_API_KEY", "late-synced-key")
+    monkeypatch.setenv("AWS_REGION", "ap-south-1")
+    assert CONFIG.openweather_api_key == "late-synced-key"
+    assert CONFIG.has_weather_api_key is True
+    assert CONFIG.aws_region == "ap-south-1"

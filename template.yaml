@@ -71,8 +71,9 @@ Resources:
           Type: Schedule
           Properties:
             Schedule: rate(15 minutes)
+            # Intentionally disabled until deployed with a valid Input journey payload or DynamoDB scan
             Enabled: false
-            Description: Optional scheduled winter connection monitoring check
+            Description: Optional scheduled winter connection monitoring check (disabled by default)
 
 Outputs:
   JourneysTableName:

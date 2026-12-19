@@ -42,27 +42,44 @@ class RiskThresholds:
 
 @dataclass(frozen=True)
 class AppConfig:
-    """Application, weather API, and AWS integration settings."""
+    """Application, weather API, and AWS integration settings (reads env dynamically)."""
 
     app_name: str = "FogGuard AI"
     app_subtitle: str = "Winter Travel Intelligence & Railway Connection Safety Platform"
     version: str = "1.0.0"
-
-    # Weather API
-    openweather_api_key: str = os.getenv("OPENWEATHER_API_KEY", "").strip()
     openweather_base_url: str = "https://api.openweathermap.org/data/2.5/weather"
     weather_timeout_seconds: int = 8
 
-    # AWS Settings
-    aws_region: str = os.getenv("AWS_REGION", "us-east-1").strip() or "us-east-1"
-    bedrock_model_id: str = (
-        os.getenv("BEDROCK_MODEL_ID", "us.anthropic.claude-3-5-sonnet-20241022-v2:0").strip()
-        or "us.anthropic.claude-3-5-sonnet-20241022-v2:0"
-    )
-    dynamodb_journeys_table: str = os.getenv("DYNAMODB_JOURNEYS_TABLE", "FogGuardJourneys").strip()
-    dynamodb_alerts_table: str = os.getenv("DYNAMODB_ALERTS_TABLE", "FogGuardAlerts").strip()
-    sns_topic_arn: str = os.getenv("SNS_TOPIC_ARN", "").strip()
-    eventbridge_bus_name: str = os.getenv("EVENTBRIDGE_BUS_NAME", "default").strip() or "default"
+    @property
+    def openweather_api_key(self) -> str:
+        return os.getenv("OPENWEATHER_API_KEY", "").strip()
+
+    @property
+    def aws_region(self) -> str:
+        return os.getenv("AWS_REGION", "us-east-1").strip() or "us-east-1"
+
+    @property
+    def bedrock_model_id(self) -> str:
+        return (
+            os.getenv("BEDROCK_MODEL_ID", "us.anthropic.claude-3-5-sonnet-20241022-v2:0").strip()
+            or "us.anthropic.claude-3-5-sonnet-20241022-v2:0"
+        )
+
+    @property
+    def dynamodb_journeys_table(self) -> str:
+        return os.getenv("DYNAMODB_JOURNEYS_TABLE", "FogGuardJourneys").strip() or "FogGuardJourneys"
+
+    @property
+    def dynamodb_alerts_table(self) -> str:
+        return os.getenv("DYNAMODB_ALERTS_TABLE", "FogGuardAlerts").strip() or "FogGuardAlerts"
+
+    @property
+    def sns_topic_arn(self) -> str:
+        return os.getenv("SNS_TOPIC_ARN", "").strip()
+
+    @property
+    def eventbridge_bus_name(self) -> str:
+        return os.getenv("EVENTBRIDGE_BUS_NAME", "default").strip() or "default"
 
     @property
     def has_weather_api_key(self) -> bool:
