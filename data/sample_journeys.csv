@@ -1,0 +1,6 @@
+scenario_id,label,origin_station,hub_station,destination_station,first_train_number,first_train_name,first_arrival_time,connecting_train_number,connecting_train_name,connecting_departure_time,transfer_duration_min,expected_delay_min,notes
+SCN-01,Northern Winter Corridor (Tight),New Delhi (NDLS),Kanpur Central (CNB),Lucknow NR (LKO),12004,Lucknow Swarna Shatabdi,12:40,12180,Agra Fort - Lucknow Intercity,13:25,15,20,Common winter fog hub transfer at Kanpur Central
+SCN-02,Overnight Fog Express (High Risk),New Delhi (NDLS),Pt. DD Upadhyaya Jn (DDU),Patna Jn (PNBE),12302,Howrah Rajdhani Express,23:45,12310,Tejas Rajdhani Express,00:45,20,45,Overnight midnight crossover connection with 45 min fog delay
+SCN-03,Comfortable Buffer (Low Risk),Ambala Cantt (UMB),New Delhi (NDLS),Jaipur Jn (JP),12012,Kalka Shatabdi,10:25,12015,Ajmer Shatabdi,12:00,20,15,Sufficient 95-minute scheduled layover absorbs mild delay
+SCN-04,Impossible Transfer (Critical Risk),Agra Cantt (AGC),Jhansi Jn (VGLJ),Bhopal Jn (BPL),12002,Bhopal Shatabdi,10:40,12622,Tamil Nadu Express,10:50,15,0,Only 10 min scheduled connection but 15 min platform transfer needed
+SCN-05,Heavy Dense Fog (High Risk),Amritsar Jn (ASR),New Delhi (NDLS),Howrah Jn (HWH),12030,Swarna Shatabdi Express,14:50,12302,Howrah Rajdhani Express,16:50,25,105,Severe northern plains fog causes 105 min delay on incoming leg

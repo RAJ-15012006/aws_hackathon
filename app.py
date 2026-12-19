@@ -1,0 +1,714 @@
+"""FogGuard AI – Winter Travel Intelligence and Railway Connection Safety Platform."""
+
+from __future__ import annotations
+
+import json
+import pandas as pd
+import streamlit as st
+
+from agents.decision_agent import (
+    MultiAgentAnalysisReport,
+    answer_passenger_question,
+    run_multi_agent_analysis,
+)
+from components.charts import (
+    build_delay_scenario_chart,
+    build_risk_gauge_chart,
+    build_time_budget_chart,
+    build_visibility_chart,
+)
+from components.dashboard import (
+    render_calculation_breakdown,
+    render_data_and_aws_badges,
+    render_journey_summary_strip,
+)
+from components.interface import PAGES, apply_theme, render_info_card
+from config import CONFIG, THRESHOLDS
+from core.journey_planner import (
+    JourneyConnectionInput,
+    MultiLegJourneyInput,
+    plan_and_assess_journey,
+    plan_and_assess_multi_leg,
+)
+from core.scenario_simulator import simulate_delay_scenarios
+from core.validators import ValidationError
+from services.aws_service import (
+    get_aws_status,
+    list_alert_records,
+    list_journey_records,
+    save_journey_record,
+)
+from services.notification_service import dispatch_alerts, evaluate_alert_triggers
+from services.railway_service import get_railway_data_disclosure, get_sample_corridors
+from services.weather_service import SIMULATION_PRESETS, fetch_weather_for_station
+
+st.set_page_config(
+    page_title="FogGuard AI | Winter Railway Connection Safety",
+    page_icon="🚆",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+
+def _sample_to_journey_dict(sample: dict) -> dict:
+    return {
+        "origin_station": sample["origin_station"],
+        "hub_station": sample["hub_station"],
+        "destination_station": sample["destination_station"],
+        "first_train_number": str(sample["first_train_number"]),
+        "first_train_name": sample["first_train_name"],
+        "first_arrival_time": sample["first_arrival_time"],
+        "connecting_train_number": str(sample["connecting_train_number"]),
+        "connecting_train_name": sample["connecting_train_name"],
+        "connecting_departure_time": sample["connecting_departure_time"],
+        "transfer_duration_minutes": int(sample["transfer_duration_min"]),
+        "expected_delay_minutes": int(sample["expected_delay_min"]),
+    }
+
+
+def _init_state() -> None:
+    if "dark_mode" not in st.session_state:
+        st.session_state.dark_mode = True
+    if "active_page" not in st.session_state:
+        st.session_state.active_page = PAGES[0]
+    if "weather_preset" not in st.session_state:
+        st.session_state.weather_preset = "Moderate Mist / Haze (Simulated)"
+    if "force_weather_sim" not in st.session_state:
+        st.session_state.force_weather_sim = not CONFIG.has_weather_api_key
+    if "journey_input_raw" not in st.session_state:
+        samples = get_sample_corridors()
+        if samples:
+            st.session_state.journey_input_raw = _sample_to_journey_dict(samples[0])
+        else:
+            st.session_state.journey_input_raw = {
+                "origin_station": "New Delhi (NDLS)",
+                "hub_station": "Kanpur Central (CNB)",
+                "destination_station": "Lucknow NR (LKO)",
+                "first_train_number": "12004",
+                "first_train_name": "Lucknow Swarna Shatabdi",
+                "first_arrival_time": "12:40",
+                "connecting_train_number": "12180",
+                "connecting_train_name": "Agra Fort Intercity",
+                "connecting_departure_time": "13:25",
+                "transfer_duration_minutes": 15,
+                "expected_delay_minutes": 20,
+            }
+    if "journey" not in st.session_state or "assessment" not in st.session_state:
+        _recalculate_active_journey(run_agents=False, trigger_alerts=False)
+    if "chat_history" not in st.session_state:
+        st.session_state.chat_history = []
+    if "multi_leg_summary" not in st.session_state:
+        st.session_state.multi_leg_summary = None
+
+
+def _recalculate_active_journey(*, run_agents: bool = True, trigger_alerts: bool = True) -> None:
+    raw = st.session_state.journey_input_raw
+    prev_delay = (
+        st.session_state.assessment.expected_delay_minutes
+        if "assessment" in st.session_state
+        else None
+    )
+    journey_obj = JourneyConnectionInput(**raw)
+    normalized, assessment = plan_and_assess_journey(journey_obj)
+    weather = fetch_weather_for_station(
+        normalized["hub_station"],
+        allow_simulation_fallback=True,
+        simulation_preset=st.session_state.weather_preset,
+        force_simulation=st.session_state.force_weather_sim,
+    )
+    st.session_state.journey = normalized
+    st.session_state.assessment = assessment
+    st.session_state.weather_report = weather
+
+    if run_agents:
+        with st.spinner("Running 5 AWS Strands Agents..."):
+            st.session_state.agent_report = run_multi_agent_analysis(
+                journey=normalized,
+                assessment=assessment,
+                weather_report=weather,
+                prefer_bedrock=CONFIG.has_aws_credentials,
+            )
+    else:
+        st.session_state.agent_report = None
+
+    if trigger_alerts:
+        dispatched = dispatch_alerts(
+            journey=normalized,
+            assessment=assessment,
+            weather=weather,
+            previous_delay_minutes=prev_delay,
+            emit_eventbridge=False,
+        )
+        st.session_state.last_dispatched_alerts = dispatched
+
+
+def _ensure_agent_report() -> MultiAgentAnalysisReport:
+    if st.session_state.get("agent_report") is None:
+        st.session_state.agent_report = run_multi_agent_analysis(
+            journey=st.session_state.journey,
+            assessment=st.session_state.assessment,
+            weather_report=st.session_state.weather_report,
+            prefer_bedrock=CONFIG.has_aws_credentials,
+        )
+    return st.session_state.agent_report
+
+
+_init_state()
+apply_theme(st.session_state.dark_mode)
+aws_status = get_aws_status(verify_live_sts=False)
+
+# --- SIDEBAR NAVIGATION ---
+with st.sidebar:
+    st.markdown("## 🚆 FogGuard AI")
+    st.caption("Winter Travel & Railway Connection Safety")
+    st.divider()
+
+    selected_page = st.radio(
+        "Navigation",
+        PAGES,
+        index=PAGES.index(st.session_state.active_page),
+        label_visibility="collapsed",
+    )
+    st.session_state.active_page = selected_page
+
+    st.divider()
+    st.session_state.dark_mode = st.toggle("Dark Navy Theme", value=st.session_state.dark_mode)
+
+    st.markdown("### Active Route")
+    j = st.session_state.journey
+    a = st.session_state.assessment
+    st.caption(f"{j['origin_station']} -> {j['hub_station']} -> {j['destination_station']}")
+    st.caption(f"Risk: **{a.risk_category}** ({a.risk_score}/100)")
+    st.caption(f"Margin: **{a.safety_margin_minutes} min** | Delay: **{a.expected_delay_minutes} min**")
+
+    st.divider()
+    st.markdown("### System Status")
+    st.caption(f"AWS Credentials: {'Configured' if aws_status['credentials_configured'] else 'Local Fallback Mode'}")
+    st.caption(f"Weather API: {'Live Key Set' if CONFIG.has_weather_api_key else 'Simulation Mode'}")
+
+
+# --- PAGE 1: HOME / OVERVIEW ---
+if selected_page == "Home / Overview":
+    st.markdown(
+        """
+        <div class="fg-banner">
+            <h1>FogGuard AI – Winter Travel Intelligence</h1>
+            <p style="margin-top:6px; opacity:0.9;">
+                Deterministic railway connection risk analysis, winter fog intelligence, and AWS Strands multi-agent guidance.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    render_data_and_aws_badges(aws_status, st.session_state.weather_report)
+    st.write("")
+
+    render_journey_summary_strip(
+        st.session_state.journey,
+        st.session_state.assessment,
+        st.session_state.weather_report,
+        dark_mode=st.session_state.dark_mode,
+    )
+
+    col_left, col_right = st.columns([1.4, 1])
+    with col_left:
+        st.markdown("### Current Journey Summary")
+        j = st.session_state.journey
+        a = st.session_state.assessment
+        st.markdown(
+            f"""
+            <div class="fg-card">
+                <div class="fg-card-title">Itinerary Overview</div>
+                <p><strong>Route:</strong> {j['origin_station']} → <strong>{j['hub_station']}</strong> → {j['destination_station']}</p>
+                <p><strong>Incoming Train:</strong> {j['first_train_number']} — {j['first_train_name']} (Arrives {j['first_arrival_time']})</p>
+                <p><strong>Connecting Train:</strong> {j['connecting_train_number']} — {j['connecting_train_name']} (Departs {j['connecting_departure_time']})</p>
+                <p><strong>Verdict:</strong> {a.risk_summary} Max tolerable delay before missing transfer: <strong>{a.max_tolerable_delay_minutes} min</strong>.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    with col_right:
+        st.markdown("### Quick Actions")
+        if st.button("Plan / Edit Journey", use_container_width=True, type="primary"):
+            st.session_state.active_page = "Journey Planner"
+            st.rerun()
+        if st.button("Run 5-Agent Risk & AI Analysis", use_container_width=True):
+            _ensure_agent_report()
+            st.session_state.active_page = "Connection Risk Analysis"
+            st.rerun()
+        if st.button("Simulate Delay Scenarios (0–60m)", use_container_width=True):
+            st.session_state.active_page = "Delay Simulator"
+            st.rerun()
+        if st.button("Ask AI Travel Assistant", use_container_width=True):
+            st.session_state.active_page = "AI Travel Assistant"
+            st.rerun()
+
+    report = st.session_state.get("agent_report")
+    if report is not None:
+        st.info(f"**AI Decision Summary:** {report.final_decision.executive_recommendation}")
+    else:
+        st.info(
+            "Tip: Visit **Journey Planner** to enter your own trains or load a winter corridor preset, then run **Connection Risk Analysis**."
+        )
+
+
+# --- PAGE 2: JOURNEY PLANNER ---
+elif selected_page == "Journey Planner":
+    st.title("Smart Journey Planner")
+    st.caption("Enter your train connection details or load a curated winter corridor template. Overnight crossovers are calculated automatically.")
+
+    samples = get_sample_corridors()
+    if samples:
+        preset_labels = ["Custom Entry"] + [f"{s['scenario_id']}: {s['label']}" for s in samples]
+        chosen_preset = st.selectbox("Load Sample Winter Scenario", preset_labels)
+        if chosen_preset != "Custom Entry":
+            idx = preset_labels.index(chosen_preset) - 1
+            s = samples[idx]
+            if st.button("Apply Selected Scenario"):
+                st.session_state.journey_input_raw = _sample_to_journey_dict(s)
+                _recalculate_active_journey(run_agents=True, trigger_alerts=True)
+                st.success(f"Loaded scenario '{s['label']}' and ran risk + Strands agent analysis.")
+
+    raw = st.session_state.journey_input_raw
+    with st.form("journey_planner_form"):
+        st.subheader("Primary Train Connection")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            origin_station = st.text_input("Starting Railway Station", value=raw["origin_station"])
+            first_train_number = st.text_input("First Train Number", value=raw["first_train_number"])
+            first_arrival_time = st.text_input("Expected First Train Arrival (HH:MM)", value=raw["first_arrival_time"])
+        with c2:
+            hub_station = st.text_input("Interchange / Hub Station", value=raw["hub_station"])
+            first_train_name = st.text_input("First Train Name", value=raw["first_train_name"])
+            connecting_departure_time = st.text_input("Connecting Train Departure (HH:MM)", value=raw["connecting_departure_time"])
+        with c3:
+            destination_station = st.text_input("Destination Railway Station", value=raw["destination_station"])
+            connecting_train_number = st.text_input("Connecting Train Number", value=raw["connecting_train_number"])
+            connecting_train_name = st.text_input("Connecting Train Name", value=raw["connecting_train_name"])
+
+        c4, c5 = st.columns(2)
+        with c4:
+            transfer_duration_minutes = st.number_input(
+                "Expected Platform Transfer Duration (minutes)",
+                min_value=0,
+                max_value=THRESHOLDS.max_transfer_minutes,
+                value=int(raw["transfer_duration_minutes"]),
+                step=5,
+            )
+        with c5:
+            expected_delay_minutes = st.number_input(
+                "Expected Incoming Delay (minutes)",
+                min_value=0,
+                max_value=THRESHOLDS.max_delay_minutes,
+                value=int(raw["expected_delay_minutes"]),
+                step=5,
+            )
+
+        enable_second_leg = st.checkbox("Add Second Connection Leg (Multi-Train Journey)", value=False)
+        if enable_second_leg:
+            st.markdown("##### Second Connection Leg")
+            mc1, mc2, mc3 = st.columns(3)
+            with mc1:
+                leg2_hub = st.text_input("Second Interchange Station", value="Mughalsarai (DDU)")
+                leg2_arr = st.text_input("Train 2 Arrival at Hub 2 (HH:MM)", value="18:10")
+            with mc2:
+                leg2_dest = st.text_input("Final Destination Station", value="Patna Jn (PNBE)")
+                leg2_dep = st.text_input("Train 3 Departure (HH:MM)", value="18:55")
+            with mc3:
+                leg2_t3_num = st.text_input("Third Train Number", value="12310")
+                leg2_t3_name = st.text_input("Third Train Name", value="Tejas Rajdhani")
+            mc4, mc5 = st.columns(2)
+            with mc4:
+                leg2_xfer = st.number_input("Second Transfer Duration (min)", min_value=0, max_value=240, value=15, step=5)
+            with mc5:
+                leg2_delay = st.number_input("Leg 2 Expected Delay (min)", min_value=0, max_value=720, value=15, step=5)
+
+        col_sub, col_save = st.columns(2)
+        submitted = col_sub.form_submit_button("Calculate Risk & Run AI Agents", type="primary", use_container_width=True)
+        save_history = col_save.form_submit_button("Calculate & Save to History (DynamoDB / Local)", use_container_width=True)
+
+    if submitted or save_history:
+        try:
+            st.session_state.journey_input_raw = {
+                "origin_station": origin_station,
+                "hub_station": hub_station,
+                "destination_station": destination_station,
+                "first_train_number": first_train_number,
+                "first_train_name": first_train_name,
+                "first_arrival_time": first_arrival_time,
+                "connecting_train_number": connecting_train_number,
+                "connecting_train_name": connecting_train_name,
+                "connecting_departure_time": connecting_departure_time,
+                "transfer_duration_minutes": int(transfer_duration_minutes),
+                "expected_delay_minutes": int(expected_delay_minutes),
+            }
+            _recalculate_active_journey(run_agents=True, trigger_alerts=True)
+
+            if enable_second_leg:
+                leg1 = JourneyConnectionInput(**st.session_state.journey_input_raw)
+                leg2 = JourneyConnectionInput(
+                    origin_station=hub_station,
+                    hub_station=leg2_hub,
+                    destination_station=leg2_dest,
+                    first_train_number=connecting_train_number,
+                    first_train_name=connecting_train_name,
+                    first_arrival_time=leg2_arr,
+                    connecting_train_number=leg2_t3_num,
+                    connecting_train_name=leg2_t3_name,
+                    connecting_departure_time=leg2_dep,
+                    transfer_duration_minutes=int(leg2_xfer),
+                    expected_delay_minutes=int(leg2_delay),
+                )
+                st.session_state.multi_leg_summary = plan_and_assess_multi_leg(
+                    MultiLegJourneyInput(connections=[leg1, leg2])
+                )
+            else:
+                st.session_state.multi_leg_summary = None
+
+            if save_history:
+                saved = save_journey_record(
+                    st.session_state.journey,
+                    st.session_state.assessment.to_dict(),
+                )
+                st.success(
+                    f"Journey evaluated and saved (ID: `{saved['journey_id']}`, Backend: `{saved['persistence_backend']}`)."
+                )
+            else:
+                st.success("Journey validated, risk calculated, and 5 AWS Strands Agents executed.")
+        except ValidationError as exc:
+            st.error(f"Input Validation Error: {exc}")
+
+    if st.session_state.multi_leg_summary is not None:
+        ms = st.session_state.multi_leg_summary
+        st.subheader("Multi-Connection Itinerary Summary")
+        st.info(
+            f"Overall Multi-Leg Risk: **{ms['overall_risk_category']}** ({ms['overall_risk_score']}/100) | "
+            f"Bottleneck: Connection #{ms['bottleneck_connection_index']} | "
+            f"Minimum Safety Margin: **{ms['minimum_safety_margin_minutes']} min**"
+        )
+
+    disclosure = get_railway_data_disclosure()
+    st.caption(f"Data Integrity Notice: {disclosure['notice']}")
+
+
+# --- PAGE 3: CONNECTION RISK ANALYSIS ---
+elif selected_page == "Connection Risk Analysis":
+    st.title("Connection Risk Analysis & AWS Strands Multi-Agent Engine")
+    render_journey_summary_strip(
+        st.session_state.journey,
+        st.session_state.assessment,
+        st.session_state.weather_report,
+        dark_mode=st.session_state.dark_mode,
+    )
+
+    col_g, col_b = st.columns(2)
+    with col_g:
+        st.plotly_chart(
+            build_risk_gauge_chart(
+                st.session_state.assessment.risk_score,
+                st.session_state.assessment.risk_category,
+                dark_mode=st.session_state.dark_mode,
+            ),
+            use_container_width=True,
+        )
+    with col_b:
+        st.plotly_chart(
+            build_time_budget_chart(
+                scheduled_minutes=st.session_state.assessment.scheduled_connection_minutes,
+                delay_minutes=st.session_state.assessment.expected_delay_minutes,
+                transfer_minutes=st.session_state.assessment.transfer_duration_minutes,
+                safety_margin_minutes=st.session_state.assessment.safety_margin_minutes,
+                dark_mode=st.session_state.dark_mode,
+            ),
+            use_container_width=True,
+        )
+
+    render_calculation_breakdown(st.session_state.assessment)
+
+    st.divider()
+    col_head, col_btn = st.columns([3, 1])
+    with col_head:
+        st.subheader("AWS Strands Multi-Agent Reasoning Pipeline")
+    with col_btn:
+        if st.button("Re-run 5 Strands Agents", use_container_width=True):
+            st.session_state.agent_report = None
+
+    report = _ensure_agent_report()
+
+    st.success(f"**Final Decision Support Agent Verdict:** {report.final_decision.executive_recommendation}")
+    st.markdown("**Action Checklist:**")
+    for item in report.final_decision.action_checklist:
+        st.markdown(f"- {item}")
+    st.caption(report.final_decision.data_grounding_statement)
+
+    tabs = st.tabs(
+        [
+            "1. Journey Analysis Agent",
+            "2. Delay Risk Agent",
+            "3. Weather Intelligence Agent",
+            "4. Alternative Planning Agent",
+            "5. Agent Execution Trace",
+        ]
+    )
+    with tabs[0]:
+        st.json(report.journey_analysis.model_dump())
+    with tabs[1]:
+        st.json(report.delay_risk.model_dump())
+    with tabs[2]:
+        st.json(report.weather_intelligence.model_dump())
+    with tabs[3]:
+        st.json(report.alternative_plan.model_dump())
+    with tabs[4]:
+        st.dataframe(pd.DataFrame(report.execution_traces), use_container_width=True, hide_index=True)
+
+
+# --- PAGE 4: WEATHER INTELLIGENCE ---
+elif selected_page == "Weather Intelligence":
+    st.title("Winter Fog & Weather Intelligence")
+    st.caption(
+        "Retrieves live station weather when OPENWEATHER_API_KEY is configured, or runs in clearly labelled Simulation Mode."
+    )
+
+    col_w1, col_w2, col_w3 = st.columns([2, 2, 1])
+    with col_w1:
+        station_query = st.text_input("Station or City", value=st.session_state.journey["hub_station"])
+    with col_w2:
+        preset_choice = st.selectbox(
+            "Simulation Weather Scenario",
+            list(SIMULATION_PRESETS.keys()),
+            index=list(SIMULATION_PRESETS.keys()).index(st.session_state.weather_preset),
+        )
+    with col_w3:
+        force_sim = st.checkbox(
+            "Simulation Mode",
+            value=st.session_state.force_weather_sim,
+            help="Force simulation mode even if an API key is configured.",
+        )
+
+    if st.button("Refresh Weather Data", type="primary"):
+        st.session_state.weather_preset = preset_choice
+        st.session_state.force_weather_sim = force_sim
+        st.session_state.weather_report = fetch_weather_for_station(
+            station_query,
+            allow_simulation_fallback=True,
+            simulation_preset=preset_choice,
+            force_simulation=force_sim,
+        )
+        st.session_state.agent_report = None
+
+    w = st.session_state.weather_report
+    if w.is_simulated:
+        st.warning(f"**SIMULATION MODE ACTIVE** — {w.error_message}")
+    elif w.data_source == "API_UNAVAILABLE":
+        st.error(f"**WEATHER API UNAVAILABLE** — {w.error_message}")
+    else:
+        st.success(f"**LIVE WEATHER DATA** retrieved from OpenWeatherMap for {w.resolved_city}.")
+
+    if w.is_stale:
+        st.warning("Observation data is stale (> 30 minutes old) or timestamp unavailable.")
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Temperature", f"{w.temperature_c:.1f} °C" if w.temperature_c is not None else "N/A")
+    m2.metric("Humidity", f"{w.humidity_pct}%" if w.humidity_pct is not None else "N/A")
+    m3.metric("Visibility", f"{w.visibility_meters} m" if w.visibility_meters is not None else "N/A")
+    m4.metric("Fog Alert Level", w.fog_alert_level)
+
+    st.plotly_chart(build_visibility_chart(w.visibility_meters, dark_mode=st.session_state.dark_mode), use_container_width=True)
+    st.caption(
+        f"Data Source: `{w.data_source}` | Observation Timestamp: `{w.observation_timestamp_utc}` | "
+        f"Condition: `{w.condition} ({w.description})`"
+    )
+
+
+# --- PAGE 5: AI TRAVEL ASSISTANT ---
+elif selected_page == "AI Travel Assistant":
+    st.title("Intelligent Passenger Travel Assistant")
+    st.caption(
+        "Ask questions about your active journey. Powered by AWS Strands Agents grounded in the deterministic risk engine."
+    )
+
+    quick_questions = [
+        "Will I miss my connecting train?",
+        "What happens if my first train is delayed by 30 minutes?",
+        "How much transfer time do I have?",
+        "What should I do if my train is delayed?",
+        "Is my connection safe?",
+        "What alternative actions are available?",
+    ]
+    st.markdown("**Quick Questions:**")
+    q_cols = st.columns(3)
+    selected_quick = None
+    for idx, q_text in enumerate(quick_questions):
+        if q_cols[idx % 3].button(q_text, key=f"quick_q_{idx}", use_container_width=True):
+            selected_quick = q_text
+
+    for msg in st.session_state.chat_history:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if msg.get("meta"):
+                st.caption(msg["meta"])
+
+    user_prompt = st.chat_input("Ask anything about your connection risk, delay impact, or transfer plan...")
+    active_question = selected_quick or user_prompt
+
+    if active_question:
+        st.session_state.chat_history.append({"role": "user", "content": active_question})
+        with st.chat_message("user"):
+            st.markdown(active_question)
+
+        with st.chat_message("assistant"):
+            with st.spinner("Checking risk engine and Strands assistant..."):
+                reply, trace = answer_passenger_question(
+                    question=active_question,
+                    journey=st.session_state.journey,
+                    assessment=st.session_state.assessment,
+                    weather_report=st.session_state.weather_report,
+                    multi_agent_report=st.session_state.get("agent_report"),
+                    prefer_bedrock=CONFIG.has_aws_credentials,
+                )
+            st.markdown(reply.answer)
+            meta_txt = (
+                f"Mode: {trace['execution_mode']} | Delay Evaluated: {reply.used_delay_minutes} min | "
+                f"Outcome: {reply.simulated_risk_category}"
+            )
+            st.caption(meta_txt)
+            st.session_state.chat_history.append(
+                {"role": "assistant", "content": reply.answer, "meta": meta_txt}
+            )
+
+
+# --- PAGE 6: DELAY SIMULATOR ---
+elif selected_page == "Delay Simulator":
+    st.title("Delay Scenario Simulator")
+    st.caption("Compare connection feasibility across 0, 15, 30, 45, 60 minutes, plus any custom winter fog delay.")
+
+    custom_delay = st.slider(
+        "Custom Incoming Train Delay (minutes)",
+        min_value=0,
+        max_value=180,
+        value=int(st.session_state.assessment.expected_delay_minutes),
+        step=5,
+    )
+
+    suite = simulate_delay_scenarios(
+        scheduled_connection_minutes=st.session_state.assessment.scheduled_connection_minutes,
+        transfer_duration_minutes=st.session_state.assessment.transfer_duration_minutes,
+        is_overnight=st.session_state.assessment.is_overnight,
+        custom_delay_minutes=custom_delay,
+    )
+    df_sim = suite.to_dataframe()
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Scheduled Connection", f"{suite.scheduled_connection_minutes} min")
+    c2.metric("Safe Delay Limit (Low Risk)", f"{suite.safe_delay_limit_minutes} min")
+    c3.metric("Max Tolerable Delay (Feasible)", f"{suite.max_tolerable_delay_minutes} min")
+
+    st.plotly_chart(build_delay_scenario_chart(df_sim, dark_mode=st.session_state.dark_mode), use_container_width=True)
+    st.subheader("Scenario Comparison Matrix")
+    st.dataframe(df_sim, use_container_width=True, hide_index=True)
+
+
+# --- PAGE 7: ALERTS AND JOURNEY HISTORY ---
+elif selected_page == "Alerts and Journey History":
+    st.title("Passenger Alerts, AWS Integrations & Journey History")
+
+    st.subheader("AWS Cloud Integration Status (Honest Runtime Check)")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Amazon Bedrock", aws_status["bedrock"]["mode"])
+    c2.metric("Amazon DynamoDB", aws_status["dynamodb"]["mode"])
+    c3.metric("Amazon SNS", aws_status["sns"]["mode"])
+    c4.metric("Amazon EventBridge", aws_status["eventbridge"]["mode"])
+
+    if not aws_status["credentials_configured"]:
+        st.info(
+            "AWS credentials are not currently set in the environment, so cloud persistence and SNS/EventBridge alerts "
+            "run in transparent **Local SQLite / Simulated Alert Mode**. Configure `.env` with IAM credentials to enable live AWS delivery."
+        )
+
+    st.divider()
+    st.subheader("Evaluate & Dispatch Alerts for Current Journey")
+    prev_delay_sim = st.number_input(
+        "Previous Delay Assumption (min) — to test delay-change alerts",
+        min_value=0,
+        max_value=720,
+        value=0,
+        step=5,
+    )
+    if st.button("Evaluate & Trigger Alert Check Now", type="primary"):
+        dispatched = dispatch_alerts(
+            journey=st.session_state.journey,
+            assessment=st.session_state.assessment,
+            weather=st.session_state.weather_report,
+            previous_delay_minutes=int(prev_delay_sim),
+            emit_eventbridge=True,
+        )
+        if dispatched:
+            st.warning(f"Triggered {len(dispatched)} alert(s). Delivery mode: `{dispatched[0]['delivery_mode']}`.")
+        else:
+            st.success("No High/Critical risk, major delay jump, or fog warning alerts triggered for current state.")
+
+    active_triggers = evaluate_alert_triggers(
+        journey=st.session_state.journey,
+        assessment=st.session_state.assessment,
+        weather=st.session_state.weather_report,
+        previous_delay_minutes=int(prev_delay_sim),
+    )
+    if active_triggers:
+        st.markdown("**Currently Matching Alert Rules:**")
+        for t in active_triggers:
+            st.warning(f"**[{t.severity}] {t.trigger_reason}:** {t.message}")
+
+    st.divider()
+    col_a, col_j = st.columns(2)
+    with col_a:
+        st.subheader("Alert Delivery Log")
+        alerts = list_alert_records(limit=20)
+        if alerts:
+            st.dataframe(pd.DataFrame(alerts).drop(columns=["payload_json"], errors="ignore"), use_container_width=True, hide_index=True)
+        else:
+            st.caption("No alerts recorded yet.")
+    with col_j:
+        st.subheader("Saved Journey History")
+        journeys = list_journey_records(limit=20)
+        if journeys:
+            st.dataframe(pd.DataFrame(journeys).drop(columns=["payload_json"], errors="ignore"), use_container_width=True, hide_index=True)
+        else:
+            st.caption("No saved journeys yet. Use 'Calculate & Save to History' in the Journey Planner.")
+
+
+# --- PAGE 8: ABOUT FOGGUARD AI ---
+elif selected_page == "About FogGuard AI":
+    st.title("About FogGuard AI")
+    st.markdown(
+        """
+        ### Mission
+        **FogGuard AI** is a Winter Travel Intelligence and Railway Connection Safety Platform built for
+        **Winter Hacks 2026 (WeMakeDevs × AWS Builder Center)**.
+
+        During northern winter fog seasons, incoming trains frequently lose 30–120+ minutes, causing passengers
+        to miss onward connecting trains. FogGuard AI replaces guesswork with transparent deterministic math,
+        honest weather visibility tracking, and a 5-agent **AWS Strands Agents** workflow.
+
+        ### Transparent Risk Calculation Rules
+        - **Remaining Connection Time** = `Scheduled Connection Time - Expected Delay`
+        - **Net Safety Margin** = `Remaining Connection Time - Platform Transfer Duration`
+        - **CRITICAL RISK**: `Scheduled Connection Time < Platform Transfer Duration` (infeasible even at 0 delay)
+        - **HIGH RISK**: `Net Safety Margin < 0` under entered delay
+        - **MEDIUM RISK**: `0 <= Net Safety Margin < 20 min` (tight transfer, prepare early)
+        - **LOW RISK**: `Net Safety Margin >= 20 min` (safe buffer)
+
+        ### AWS Architecture
+        1. **AWS Strands Agents (`strands-agents`)**: 5 specialized agents (`JourneyAnalysisAgent`, `DelayRiskAgent`,
+           `WeatherIntelligenceAgent`, `AlternativePlanningAgent`, `DecisionSupportAgent`) using real `@tool` functions
+           and Pydantic structured outputs.
+        2. **Amazon Bedrock**: Configured via `BedrockModel` for live LLM reasoning when AWS credentials are set, with a
+           deterministic tool-grounded local fallback when credentials are absent.
+        3. **Amazon DynamoDB / SNS / EventBridge / AWS Lambda**: Optional cloud persistence, real-time alert delivery,
+           and scheduled monitoring handler (`services/aws_lambda_handler.py`).
+
+        ### Data Integrity Guarantee
+        FogGuard AI never fabricates live railway statuses, platform numbers, or live weather observations. Simulated
+        weather and local fallback modes are always clearly labelled.
+        """
+    )

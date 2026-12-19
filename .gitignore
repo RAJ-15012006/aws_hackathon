@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.Python
+venv/
+.venv/
+env/
+myenv/
+
+# Environment & Secrets
+.env
+.env.local
+*.pem
+*.key
+
+# Databases & Local State
+*.db
+*.sqlite3
+*.db-shm
+*.db-wal
+data/local_history.json
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
